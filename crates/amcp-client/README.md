@@ -104,10 +104,12 @@ Deliberate, for a program that is on air around the clock:
 
 - **A CasparCG error is an error.** A 4xx or 5xx response arrives as
   `Error::Command`, not as a response that has to be inspected.
-- **It does not keep commands while disconnected.** With no connection, the
-  command fails immediately with `Error::NotConnected`. The original queues
-  them and sends them on reconnecting, and a late `PLAY` could go to air at the
-  wrong time.
+- **It never sends a command late.** With no connection, the command fails
+  immediately with `Error::NotConnected`. The original hands the command to the
+  socket: if the socket is in the middle of connecting, the command is held and
+  goes out once it connects, and a late `PLAY` could go to air at the wrong
+  time. The caller is expected to compare and correct the state after
+  reconnecting.
 - **Exact timeout per command.** The original checks every so often and can
   take up to twice as long.
 - **It escapes quotes and backslashes** in clip names and filters. The original
