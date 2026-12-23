@@ -37,6 +37,14 @@ tools/casparcg-test/casparcg-test.sh start
 AMCP_TEST_HOST=127.0.0.1 AMCP_TEST_PORT=5251 tools/cargo.sh test --test real_casparcg -- --ignored
 ```
 
+Las del estado por OSC tienen que correr dentro de la red del contenedor de
+CasparCG, porque CasparCG manda el OSC a la dirección desde la que ve llegar la
+conexión AMCP. Ahí el puerto de AMCP es el 5250:
+
+```bash
+CARGO_NETWORK=container:amcp-client-test AMCP_TEST_HOST=127.0.0.1 AMCP_TEST_PORT=5250 tools/cargo.sh test --test real_osc -- --ignored
+```
+
 ```bash
 tools/casparcg-test/casparcg-test.sh stop
 ```

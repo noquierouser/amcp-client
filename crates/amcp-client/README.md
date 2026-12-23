@@ -26,7 +26,7 @@ Se hace por etapas, primero para CasparCG 2.5 y después hacia versiones anterio
 | --- | --- | --- |
 | 1. Base | Conexión, reconexión, lectura de respuestas, emparejamiento por `REQ`/`RES`, tiempos de espera, vigilancia por `PING`, servidor simulado | Hecha |
 | 2. Comandos del núcleo | `PLAY`, `LOADBG`, `LOAD`, `PAUSE`, `RESUME`, `STOP`, `CLEAR`, `CALL`, `INFO` (lista, canal y capa), `CINF`, `CLS`, `VERSION`, `PING`, `OSC SUBSCRIBE` y `OSC UNSUBSCRIBE`, comando libre | Hecha |
-| 3. Estado por OSC | Receptor aparte | Pendiente |
+| 3. Estado por OSC | Lector de paquetes OSC, receptor UDP y la última foto de cada canal (módulo `osc`) | Hecha |
 | 4. `MIXER` de volumen y opacidad, `CG`, `[HTML]`, `route://`, `DECKLINK`, lotes, `ADD` y `REMOVE` | | Pendiente |
 | 5. El resto de los comandos | | Pendiente |
 | 6. Versiones anteriores a 2.5 | | Pendiente |
@@ -43,6 +43,11 @@ Se hace por etapas, primero para CasparCG 2.5 y después hacia versiones anterio
 - **Contra CasparCG Server 2.5.1 real** (con el escáner de medios 1.4.0, en
   contenedor, dos canales 720p25 sin salidas): todos los comandos de la etapa 2,
   sus errores, 60 comandos simultáneos y la reconexión al reiniciar el servidor.
+  Del estado por OSC: que llega en cada cuadro tras `OSC SUBSCRIBE`, que sigue
+  la reproducción, la pausa, la detención, el relevo de `LOADBG AUTO`, una
+  transición y `CLEAR`, que coincide con `INFO`, que un canal con doce capas
+  llega repartido en varios paquetes sin perder nada, y que el envío se corta
+  con `OSC UNSUBSCRIBE` o al cerrar la conexión AMCP.
 
 No está probado contra un servidor real:
 
@@ -50,8 +55,47 @@ No está probado contra un servidor real:
   `LOADBG` y `LOAD` está portada del original, sin servidor 2.1 donde probarla.
 - La transición `STING`: solo se prueba el texto que se manda.
 - El código `504` de cola llena: solo con el servidor simulado.
-- Que el estado por OSC llegue después de `OSC SUBSCRIBE`. El comando responde
-  bien, pero el receptor es la etapa 3.
+- El OSC con salidas configuradas (el servidor de pruebas no tiene, así que no
+  se vieron las rutas de audio ni de salidas), ni con productores que no sean
+  archivos de video e imágenes fijas.
+- El OSC por la vía de `predefined-client` en la configuración del servidor.
+
+## Estado por OSC
+
+CasparCG publica por OSC el estado completo de cada canal en cada cuadro. El
+módulo `osc` lo recibe y mantiene la última foto:
+
+```rust
+use amcp_client::command::OscSubscribe;
+use amcp_client::osc::{OscReceiver, OscState};
+
+let mut receiver = OscReceiver::bind("0.0.0.0:0").await?;
+client.execute(OscSubscribe::new(receiver.port()?)).await?;
+
+let mut state = OscState::new();
+loop {
+    let received = receiver.recv().await?;
+    state.apply(&received.packet);
+    if let Some(channel) = state.channel(1) {
+        let foreground = channel.layer(10).foreground();
+        println!("{:?}, faltan {:?} s", foreground.file_name(), foreground.remaining());
+    }
+}
+```
+
+Cosas que conviene saber:
+
+- CasparCG manda el OSC a la dirección desde la que ve llegar la conexión AMCP.
+  Si hay una traducción de direcciones entre medio (por ejemplo, CasparCG en un
+  contenedor con el puerto publicado), el OSC no llega.
+- La suscripción dura lo que dure la conexión AMCP. Tras una reconexión hay que
+  mandar `OSC SUBSCRIBE` otra vez; la biblioteca no lo hace sola.
+- Lo que desaparece (una capa limpiada) se retira del estado un cuadro después,
+  porque el estado de un canal puede venir repartido en varios paquetes.
+- El lector de OSC es propio, hecho a partir de la especificación pública de
+  OSC 1.0, sin dependencias nuevas. `casparcg-connection` no trae nada de OSC.
+
+El ejemplo `osc_dump` muestra lo que llega: `cargo run --example osc_dump -- 127.0.0.1 5250`.
 
 ## Diferencias con casparcg-connection
 

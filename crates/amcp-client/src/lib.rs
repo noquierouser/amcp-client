@@ -24,6 +24,7 @@
 //! - [`protocol`]: el texto del protocolo, sin red. Convierte bytes en respuestas.
 //! - [`command`]: los comandos con tipos. Cada uno sabe escribirse y leer su respuesta.
 //! - [`Client`]: la conexión, con reconexión, vigilancia por `PING` y tiempos de espera.
+//! - [`osc`]: el estado que CasparCG publica por OSC.
 //! - `mock` (con la característica `mock-server`): un servidor AMCP simulado para pruebas.
 
 mod client;
@@ -31,6 +32,7 @@ pub mod command;
 mod error;
 #[cfg(feature = "mock-server")]
 pub mod mock;
+pub mod osc;
 pub mod protocol;
 mod types;
 
