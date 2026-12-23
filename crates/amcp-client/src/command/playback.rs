@@ -1,40 +1,40 @@
-//! Comandos de reproducción: cargar, reproducir, pausar, detener y limpiar.
+//! Playback commands: load, play, pause, stop and clear.
 
 use super::{Command, CustomParams, CustomValue, Line, channel_layer, quote, token};
 use crate::protocol::RawResponse;
 use crate::types::{ScaleMode, Transition, Version};
 
-/// Opciones comunes a `PLAY`, `LOADBG` y `LOAD`.
+/// Options shared by `PLAY`, `LOADBG` and `LOAD`.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ClipOptions {
-    /// Nombre del clip, relativo a la carpeta de medios y sin extensión.
+    /// Clip name, relative to the media folder and without extension.
     pub clip: Option<String>,
-    /// Repetir al terminar (`LOOP`).
+    /// Repeat when it ends (`LOOP`).
     pub looping: bool,
-    /// Cuadro donde empieza el clip, también al repetir (`IN`).
+    /// Frame where the clip starts, also when looping (`IN`).
     pub in_point: Option<u32>,
-    /// Cuadro desde el que parte esta vez (`SEEK`).
+    /// Frame to start from this time (`SEEK`).
     pub seek: Option<u32>,
-    /// Cantidad de cuadros a reproducir (`LENGTH`).
+    /// Number of frames to play (`LENGTH`).
     pub length: Option<u32>,
-    /// Cuadro final (`OUT`). Existe en CasparCG 2.5 y no en `casparcg-connection`.
+    /// Last frame (`OUT`). Exists in CasparCG 2.5 and not in `casparcg-connection`.
     pub out_point: Option<u32>,
-    /// Valor de `SEEKABLE`. Existe en CasparCG 2.5 y no en `casparcg-connection`.
-    /// El servidor acepta un número y por defecto usa 2.
+    /// Value of `SEEKABLE`. Exists in CasparCG 2.5 and not in `casparcg-connection`.
+    /// The server takes a number and defaults to 2.
     pub seekable: Option<u8>,
-    /// Si el archivo no existe, dejar la capa en negro en vez de lo que había
-    /// (`CLEAR_ON_404`). El comando responde 404 igual.
+    /// If the file does not exist, leave the layer black instead of what was there
+    /// (`CLEAR_ON_404`). The command still answers 404.
     pub clear_on_404: bool,
-    /// Filtro de video de FFmpeg. Se manda como `VF`, y como `FILTER` en 2.1.
+    /// FFmpeg video filter. Sent as `VF`, and as `FILTER` on 2.1.
     pub v_filter: Option<String>,
-    /// Filtro de audio de FFmpeg (`AF`). No existe en 2.1.
+    /// FFmpeg audio filter (`AF`). Does not exist on 2.1.
     pub a_filter: Option<String>,
-    /// Disposición de canales de audio (`CHANNEL_LAYOUT`). Solo en 2.1.
+    /// Audio channel layout (`CHANNEL_LAYOUT`). 2.1 only.
     pub channel_layout: Option<String>,
-    /// Ajuste al tamaño del canal (`SCALE_MODE`). Desde 2.5.0.
+    /// Fit to the channel size (`SCALE_MODE`). Since 2.5.0.
     pub scale_mode: Option<ScaleMode>,
     pub transition: Option<Transition>,
-    /// Parámetros adicionales, al final del comando.
+    /// Extra parameters, at the end of the command.
     pub custom: CustomParams,
 }
 
@@ -68,7 +68,7 @@ impl ClipOptions {
 
     fn write_producer(&self, line: &mut Line, version: Version) {
         if version <= Version::V21 {
-            // En 2.1 los valores van sin comillas, igual que en `casparcg-connection`.
+            // On 2.1 the values go unquoted, as in `casparcg-connection`.
             if let Some(filter) = self.v_filter.as_deref().filter(|f| !f.is_empty()) {
                 line.push(format!("FILTER {filter}"));
             }
@@ -141,7 +141,7 @@ fn no_data(_: &RawResponse) -> Result<(), String> {
 macro_rules! clip_builders {
     ($name:ident) => {
         impl $name {
-            /// Nombre del clip, relativo a la carpeta de medios y sin extensión.
+            /// Clip name, relative to the media folder and without extension.
             pub fn clip(mut self, clip: impl Into<String>) -> Self {
                 self.options.clip = Some(clip.into());
                 self
@@ -194,12 +194,12 @@ macro_rules! clip_builders {
                 self.options.transition = Some(transition);
                 self
             }
-            /// Agrega un parámetro adicional al final del comando.
+            /// Adds an extra parameter at the end of the command.
             pub fn param(mut self, key: impl Into<String>, value: impl Into<CustomValue>) -> Self {
                 self.options.custom.push(key, value);
                 self
             }
-            /// Agrega un parámetro adicional sin valor.
+            /// Adds an extra parameter with no value.
             pub fn flag(mut self, key: impl Into<String>) -> Self {
                 self.options.custom.push_flag(key);
                 self
@@ -208,8 +208,8 @@ macro_rules! clip_builders {
     };
 }
 
-/// `PLAY`: reproduce un clip en una capa. Sin clip, pasa al aire lo que estaba
-/// cargado en espera con [`Loadbg`].
+/// `PLAY`: plays a clip on a layer. With no clip, it takes to air whatever was
+/// loaded in the background with [`Loadbg`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct Play {
     pub channel: u16,
@@ -245,12 +245,12 @@ impl Command for Play {
     }
 }
 
-/// `LOADBG`: deja un clip cargado en espera detrás del que está al aire.
+/// `LOADBG`: loads a clip in the background, behind the one on air.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Loadbg {
     pub channel: u16,
     pub layer: u16,
-    /// Pasar al aire solo cuando termine el clip actual (`AUTO`).
+    /// Take to air by itself when the current clip ends (`AUTO`).
     pub auto: bool,
     pub options: ClipOptions,
 }
@@ -268,7 +268,7 @@ impl Loadbg {
         }
     }
 
-    /// Pasar al aire solo cuando termine el clip actual.
+    /// Take to air by itself when the current clip ends.
     pub fn auto(mut self, auto: bool) -> Self {
         self.auto = auto;
         self
@@ -296,7 +296,7 @@ impl Command for Loadbg {
     }
 }
 
-/// `LOAD`: carga un clip y lo deja detenido en su primer cuadro.
+/// `LOAD`: loads a clip and leaves it paused on its first frame.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Load {
     pub channel: u16,
@@ -362,22 +362,22 @@ macro_rules! layer_command {
 }
 
 layer_command!(
-    /// `PAUSE`: congela la capa en el cuadro actual.
+    /// `PAUSE`: freezes the layer on the current frame.
     Pause,
     "PAUSE"
 );
 layer_command!(
-    /// `RESUME`: continúa una capa en pausa.
+    /// `RESUME`: continues a paused layer.
     Resume,
     "RESUME"
 );
 layer_command!(
-    /// `STOP`: saca del aire lo que hay en la capa. Lo cargado en espera se conserva.
+    /// `STOP`: takes off air what is on the layer. What is loaded in the background is kept.
     Stop,
     "STOP"
 );
 
-/// `CLEAR`: vacía una capa, o el canal completo si no se indica capa.
+/// `CLEAR`: empties a layer, or the whole channel if no layer is given.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Clear {
     pub channel: u16,
@@ -412,8 +412,8 @@ impl Command for Clear {
     }
 }
 
-/// `CALL`: llama a una función del clip que está al aire, por ejemplo `SEEK 50`
-/// o `LOOP 1`. Si la función devuelve un valor, es el resultado del comando.
+/// `CALL`: calls a function of the clip on air, for example `SEEK 50`
+/// or `LOOP 1`. If the function returns a value, it is the result of the command.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Call {
     pub channel: u16,
@@ -463,7 +463,7 @@ mod tests {
 
     const V: Version = Version::V23;
 
-    // Los casos marcados "original" son los de las pruebas de casparcg-connection 7.0.0.
+    // The cases marked "original" are the ones from the casparcg-connection 7.0.0 tests.
 
     #[test]
     fn play_original() {
@@ -471,19 +471,19 @@ mod tests {
     }
 
     #[test]
-    fn play_con_filtros_original() {
+    fn play_with_filters_original() {
         let cmd = Play::new(1, 10).clip("AMB").v_filter("A B C").a_filter("D E F");
         assert_eq!(cmd.to_amcp(V), r#"PLAY 1-10 "AMB" VF "A B C" AF "D E F""#);
     }
 
     #[test]
-    fn play_con_transicion_original() {
+    fn play_with_transition_original() {
         let cmd = Play::new(1, 10).clip("AMB").transition(Transition::mix(10));
         assert_eq!(cmd.to_amcp(V), r#"PLAY 1-10 "AMB" MIX 10"#);
     }
 
     #[test]
-    fn play_con_modo_de_escala_original() {
+    fn play_with_scale_mode_original() {
         for mode in ScaleMode::ALL {
             let cmd = Play::new(1, 10).clip("AMB").scale_mode(*mode);
             assert_eq!(cmd.to_amcp(V), format!(r#"PLAY 1-10 "AMB" SCALE_MODE {mode}"#));
@@ -505,7 +505,7 @@ mod tests {
     }
 
     #[test]
-    fn play_con_parametros_adicionales_original() {
+    fn play_with_extra_parameters_original() {
         let cmd = Play::new(1, 10)
             .clip("test")
             .flag("loop")
@@ -520,15 +520,15 @@ mod tests {
     }
 
     #[test]
-    fn play_sin_clip_pasa_al_aire_lo_cargado() {
+    fn play_without_clip_takes_the_background_to_air() {
         assert_eq!(Play::new(1, 10).to_amcp(V), "PLAY 1-10");
         assert_eq!(Play::new(2, 0).clip("").to_amcp(V), "PLAY 2-0");
     }
 
     #[test]
-    fn play_con_todas_las_opciones_de_clip() {
+    fn play_with_every_clip_option() {
         let cmd = Play::new(1, 10)
-            .clip("carpeta/clip con espacio")
+            .clip("folder/clip with space")
             .looping(true)
             .in_point(10)
             .seek(25)
@@ -538,12 +538,12 @@ mod tests {
             .clear_on_404(true);
         assert_eq!(
             cmd.to_amcp(V),
-            r#"PLAY 1-10 "carpeta/clip con espacio" LOOP IN 10 SEEK 25 LENGTH 100 OUT 200 SEEKABLE 1 CLEAR_ON_404"#
+            r#"PLAY 1-10 "folder/clip with space" LOOP IN 10 SEEK 25 LENGTH 100 OUT 200 SEEKABLE 1 CLEAR_ON_404"#
         );
     }
 
     #[test]
-    fn el_nombre_del_clip_se_escapa() {
+    fn the_clip_name_is_escaped() {
         assert_eq!(
             Play::new(1, 10).clip(r#"a\b "c""#).to_amcp(V),
             r#"PLAY 1-10 "a\\b \"c\"""#
@@ -551,7 +551,7 @@ mod tests {
     }
 
     #[test]
-    fn loadbg_con_auto_y_transicion() {
+    fn loadbg_with_auto_and_transition() {
         let cmd = Loadbg::new(1, 10, "AMB").auto(true).transition(
             Transition::new(TransitionType::Push, 25)
                 .tween(Tween::InOutQuad)
@@ -561,7 +561,7 @@ mod tests {
     }
 
     #[test]
-    fn loadbg_orden_de_las_partes() {
+    fn loadbg_order_of_the_parts() {
         let cmd = Loadbg::new(1, 10, "AMB")
             .looping(true)
             .seek(5)
@@ -602,7 +602,7 @@ mod tests {
     }
 
     #[test]
-    fn version_2_1_usa_filter_y_channel_layout() {
+    fn version_2_1_uses_filter_and_channel_layout() {
         let cmd = Play::new(1, 10)
             .clip("AMB")
             .v_filter("yadif")
@@ -622,7 +622,7 @@ mod tests {
     }
 
     #[test]
-    fn comandos_de_capa() {
+    fn layer_commands() {
         assert_eq!(Pause::new(1, 10).to_amcp(V), "PAUSE 1-10");
         assert_eq!(Resume::new(1, 10).to_amcp(V), "RESUME 1-10");
         assert_eq!(Stop::new(2, 20).to_amcp(V), "STOP 2-20");
@@ -640,13 +640,13 @@ mod tests {
         assert_eq!(Call::new(1, 10, "SEEK").arg(50).to_amcp(V), "CALL 1-10 SEEK 50");
         assert_eq!(Call::new(1, 10, "LOOP").to_amcp(V), "CALL 1-10 LOOP");
         assert_eq!(
-            Call::new(1, 10, "FN").arg("dos palabras").to_amcp(V),
-            r#"CALL 1-10 FN "dos palabras""#
+            Call::new(1, 10, "FN").arg("two words").to_amcp(V),
+            r#"CALL 1-10 FN "two words""#
         );
     }
 
     #[test]
-    fn call_devuelve_el_dato_si_lo_hay() {
+    fn call_returns_the_data_if_there_is_any() {
         let with = RawResponse {
             req_id: None,
             code: 201,

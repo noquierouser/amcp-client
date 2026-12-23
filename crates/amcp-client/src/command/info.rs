@@ -1,9 +1,9 @@
-//! Lectura del XML que responde `INFO` para un canal o una capa.
+//! Reading the XML that `INFO` answers for a channel or a layer.
 
-/// Un elemento del XML de estado, con su texto y sus hijos.
+/// An element of the state XML, with its text and its children.
 ///
-/// CasparCG escribe las listas repitiendo el elemento: el tiempo de un clip llega
-/// como dos `<time>` seguidos. Por eso los hijos son una lista y no un mapa.
+/// CasparCG writes lists by repeating the element: the time of a clip arrives
+/// as two consecutive `<time>`. That is why the children are a list and not a map.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Node {
     pub name: String,
@@ -12,25 +12,25 @@ pub struct Node {
 }
 
 impl Node {
-    /// El primer hijo con ese nombre.
+    /// The first child with that name.
     pub fn child(&self, name: &str) -> Option<&Node> {
         self.children.iter().find(|child| child.name == name)
     }
 
-    /// Baja por una ruta separada con `/`, tomando el primer hijo de cada nombre.
+    /// Walks down a `/`-separated path, taking the first child of each name.
     pub fn find(&self, path: &str) -> Option<&Node> {
         path.split('/')
             .filter(|part| !part.is_empty())
             .try_fold(self, |node, part| node.child(part))
     }
 
-    /// El texto del primer elemento que está en esa ruta.
+    /// The text of the first element at that path.
     pub fn text_at(&self, path: &str) -> Option<&str> {
         self.find(path).map(|node| node.text.as_str())
     }
 
-    /// Los textos de todos los elementos repetidos al final de esa ruta:
-    /// `values("file/time")` entrega los dos valores de `<time>`.
+    /// The texts of all the repeated elements at the end of that path:
+    /// `values("file/time")` gives the two `<time>` values.
     pub fn values(&self, path: &str) -> Vec<&str> {
         let (parent, name) = match path.rsplit_once('/') {
             Some((parent, name)) => (self.find(parent), name),
@@ -71,42 +71,42 @@ impl Node {
     }
 }
 
-/// Lo que hay en el frente o en la espera de una capa.
+/// What is in the foreground or the background of a layer.
 ///
-/// Los métodos leen los campos que CasparCG 2.5 informa para un archivo. Lo demás
-/// queda disponible en [`ProducerInfo::node`].
+/// The methods read the fields CasparCG 2.5 reports for a file. The rest
+/// is available in [`ProducerInfo::node`].
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ProducerInfo {
     pub node: Node,
 }
 
 impl ProducerInfo {
-    /// Tipo de productor: `ffmpeg`, `empty`, `html`, etc.
+    /// Producer type: `ffmpeg`, `empty`, `html`, etc.
     pub fn producer(&self) -> Option<&str> {
         self.node.text_at("producer")
     }
 
-    /// `true` si no hay nada cargado.
+    /// `true` if nothing is loaded.
     pub fn is_empty(&self) -> bool {
         matches!(self.producer(), None | Some("empty"))
     }
 
-    /// Nombre del archivo, como lo informa CasparCG.
+    /// File name, as CasparCG reports it.
     pub fn file_name(&self) -> Option<&str> {
         self.node.text_at("file/name")
     }
 
-    /// Ruta del archivo en el servidor.
+    /// File path on the server.
     pub fn file_path(&self) -> Option<&str> {
         self.node.text_at("file/path")
     }
 
-    /// Posición actual y duración total del archivo, en segundos.
+    /// Current position and total duration of the file, in seconds.
     pub fn file_time(&self) -> Option<(f64, f64)> {
         self.node.pair("file/time")
     }
 
-    /// Punto de entrada y duración del tramo que se reproduce, en segundos.
+    /// In point and duration of the section being played, in seconds.
     pub fn file_clip(&self) -> Option<(f64, f64)> {
         self.node.pair("file/clip")
     }
@@ -120,28 +120,28 @@ impl ProducerInfo {
     }
 }
 
-/// Estado de una capa.
+/// State of a layer.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct LayerInfo {
     pub layer: u32,
-    /// Lo que está cargado en espera.
+    /// What is loaded in the background.
     pub background: ProducerInfo,
-    /// Lo que está al aire.
+    /// What is on air.
     pub foreground: ProducerInfo,
 }
 
-/// Estado de un canal: respuesta de `INFO <canal>` o `INFO <canal>-<capa>`.
+/// State of a channel: the response of `INFO <channel>` or `INFO <channel>-<layer>`.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ChannelInfo {
-    /// Nombre del formato de video. CasparCG 2.5 lo informa.
+    /// Name of the video format. CasparCG 2.5 reports it.
     pub format: Option<String>,
-    /// Cuadros por segundo como fracción: `(25, 1)`.
+    /// Frames per second as a fraction: `(25, 1)`.
     pub framerate: Option<(u32, u32)>,
-    /// Volúmenes de la mezcla de audio, cuando el canal los informa.
+    /// Audio mixer volumes, when the channel reports them.
     pub audio_volumes: Vec<f64>,
-    /// Las capas que tienen algo, ordenadas por número.
+    /// The layers that hold something, ordered by number.
     pub layers: Vec<LayerInfo>,
-    /// El elemento `<channel>` completo.
+    /// The whole `<channel>` element.
     pub root: Node,
 }
 
@@ -150,7 +150,7 @@ impl ChannelInfo {
         self.layers.iter().find(|info| info.layer == layer)
     }
 
-    /// Cuadros por segundo.
+    /// Frames per second.
     pub fn frame_rate(&self) -> Option<f64> {
         let (num, den) = self.framerate?;
         (den > 0).then(|| f64::from(num) / f64::from(den))
@@ -176,10 +176,10 @@ fn to_node(xml: roxmltree::Node<'_, '_>) -> Node {
 }
 
 pub(crate) fn parse_channel_info(xml: &str) -> Result<ChannelInfo, String> {
-    let document = roxmltree::Document::parse(xml.trim()).map_err(|e| format!("XML inválido: {e}"))?;
+    let document = roxmltree::Document::parse(xml.trim()).map_err(|e| format!("invalid XML: {e}"))?;
     let root = document.root_element();
     if root.tag_name().name() != "channel" {
-        return Err(format!("se esperaba <channel> y llegó <{}>", root.tag_name().name()));
+        return Err(format!("expected <channel> and got <{}>", root.tag_name().name()));
     }
     let root = to_node(root);
 
@@ -226,7 +226,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn canal_vacio_original() {
+    fn empty_channel_original() {
         let xml = r#"<?xml version="1.0" encoding="utf-8"?>
 		<channel>
 		   <framerate>50</framerate>
@@ -246,7 +246,7 @@ mod tests {
     }
 
     #[test]
-    fn canal_con_un_clip_original() {
+    fn channel_with_a_clip_original() {
         let xml = r#"<?xml version="1.0" encoding="utf-8"?>
 		<channel>
 		   <framerate>50</framerate>
@@ -303,9 +303,9 @@ mod tests {
     }
 
     #[test]
-    fn respuesta_real_de_casparcg_2_5_1() {
-        // Copiada de `INFO 1` en un CasparCG 2.5.1 sin salidas configuradas:
-        // no trae <mixer>, que `casparcg-connection` da por presente.
+    fn real_response_from_casparcg_2_5_1() {
+        // Copied from `INFO 1` on a CasparCG 2.5.1 with no consumers configured:
+        // it has no <mixer>, which `casparcg-connection` takes for granted.
         let xml = "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<channel>\n   <format>720p2500</format>\n   <framerate>25</framerate>\n   <framerate>1</framerate>\n   <stage>\n      <layer>\n         <layer_20>\n            <background>\n               <producer>empty</producer>\n            </background>\n            <foreground>\n               <producer>empty</producer>\n            </foreground>\n         </layer_20>\n         <layer_10>\n            <background>\n               <producer>empty</producer>\n            </background>\n            <foreground>\n               <file>\n                  <clip>0</clip>\n                  <clip>10</clip>\n                  <name>AMCP_TEST_10S</name>\n                  <path>/casparcg/media/AMCP_TEST_10S.mp4</path>\n                  <time>0.88</time>\n                  <time>10</time>\n               </file>\n               <loop>false</loop>\n               <paused>false</paused>\n               <producer>ffmpeg</producer>\n            </foreground>\n         </layer_10>\n      </layer>\n   </stage>\n</channel>\n";
         let info = parse_channel_info(xml).unwrap();
         assert_eq!(info.format.as_deref(), Some("720p2500"));
@@ -321,14 +321,14 @@ mod tests {
     }
 
     #[test]
-    fn lo_que_no_es_xml_de_canal_es_un_error() {
-        assert!(parse_channel_info("no es xml").is_err());
+    fn what_is_not_channel_xml_is_an_error() {
+        assert!(parse_channel_info("not xml").is_err());
         assert!(parse_channel_info("<paths><media-path>x</media-path></paths>").is_err());
         assert!(parse_channel_info("").is_err());
     }
 
     #[test]
-    fn canal_minimo() {
+    fn minimal_channel() {
         let info = parse_channel_info("<channel/>").unwrap();
         assert_eq!(info.framerate, None);
         assert!(info.layers.is_empty());

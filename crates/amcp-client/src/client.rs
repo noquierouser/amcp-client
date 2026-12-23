@@ -1,8 +1,8 @@
-//! El cliente: la conexión con CasparCG y el envío de comandos.
+//! The client: the connection to CasparCG and the sending of commands.
 //!
-//! Una sola tarea es dueña del socket. Los [`Client`] son manijas livianas que le
-//! mandan pedidos por un canal, así que se pueden clonar y usar desde varias
-//! tareas a la vez sin candados.
+//! A single task owns the socket. [`Client`] values are light handles that send
+//! it requests over a channel, so they can be cloned and used from several
+//! tasks at once without locks.
 
 use std::collections::HashMap;
 use std::time::Duration;
@@ -18,26 +18,26 @@ use crate::error::{CommandError, Error};
 use crate::protocol::{Decoder, Incoming, RawResponse};
 use crate::types::{Version, VersionInfo};
 
-/// Configuración del cliente. Los valores por defecto son los de `casparcg-connection`.
+/// Client configuration. The defaults are those of `casparcg-connection`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Options {
-    /// Nombre o dirección del equipo donde corre CasparCG. Por defecto `127.0.0.1`.
+    /// Name or address of the machine running CasparCG. Defaults to `127.0.0.1`.
     pub host: String,
-    /// Puerto AMCP. Por defecto 5250.
+    /// AMCP port. Defaults to 5250.
     pub port: u16,
-    /// Conectar al crear el cliente. Si es `false`, hay que llamar a [`Client::connect`].
+    /// Connect when the client is created. If `false`, call [`Client::connect`].
     pub auto_connect: bool,
-    /// Tiempo máximo de espera de una respuesta. Por defecto 5 segundos.
+    /// Maximum time to wait for a response. Defaults to 5 seconds.
     pub request_timeout: Duration,
-    /// Cada cuánto se manda `PING` para vigilar la conexión. Por defecto 30 segundos.
-    /// Con `None` no se vigila: sirve para servidores que no responden `PING`.
+    /// How often `PING` is sent to watch the connection. Defaults to 30 seconds.
+    /// With `None` there is no watchdog: useful for servers that do not answer `PING`.
     pub ping_interval: Option<Duration>,
-    /// Espera antes de reintentar la conexión. Por defecto 5 segundos.
+    /// Wait before retrying the connection. Defaults to 5 seconds.
     pub reconnect_delay: Duration,
-    /// Tiempo máximo para establecer la conexión. Por defecto 5 segundos.
+    /// Maximum time to establish the connection. Defaults to 5 seconds.
     pub connect_timeout: Duration,
-    /// Fuerza la familia de versión con que se arman los comandos. Con `None` se
-    /// usa la que informa el servidor al conectar.
+    /// Forces the version family commands are built for. With `None` the one
+    /// the server reports on connecting is used.
     pub version: Option<Version>,
 }
 
@@ -66,54 +66,54 @@ impl Options {
     }
 }
 
-/// Estado de la conexión.
+/// Connection state.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ConnectionState {
-    /// Sin conexión y sin intentar conectar.
+    /// Not connected and not trying to connect.
     Disconnected,
-    /// Intentando conectar, o esperando para reintentar.
+    /// Trying to connect, or waiting to retry.
     Connecting,
-    /// Conectado y listo para recibir comandos.
+    /// Connected and ready to take commands.
     Connected(VersionInfo),
 }
 
-/// Por qué se perdió la conexión.
+/// Why the connection was lost.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DisconnectReason {
-    /// Se pidió con [`Client::disconnect`] o cambiando de servidor.
+    /// Requested with [`Client::disconnect`] or by switching servers.
     Requested,
-    /// CasparCG cerró la conexión.
+    /// CasparCG closed the connection.
     ClosedByServer,
-    /// CasparCG dejó de responder `PING`.
+    /// CasparCG stopped answering `PING`.
     PingTimeout,
-    /// Falló la lectura o la escritura.
+    /// Reading or writing failed.
     Io(String),
 }
 
-/// Aviso de algo que pasó en la conexión.
+/// Notice of something that happened on the connection.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Event {
-    /// La conexión quedó lista.
+    /// The connection became ready.
     Connected(VersionInfo),
-    /// Se perdió una conexión que estaba lista.
+    /// A ready connection was lost.
     Disconnected(DisconnectReason),
-    /// Falló un intento de conexión. Se va a reintentar.
+    /// A connection attempt failed. It will be retried.
     ConnectFailed(String),
-    /// Llegó una respuesta que no corresponde a ningún pedido en espera, por
-    /// ejemplo la de un comando que ya se había dado por vencido.
+    /// A response arrived that matches no pending request, for example
+    /// the one for a command that had already timed out.
     Unmatched(RawResponse),
-    /// Llegó una línea que no es una respuesta.
+    /// A line arrived that is not a response.
     Unrecognized(String),
-    /// Algo no salió como se esperaba, pero la conexión sigue.
+    /// Something did not go as expected, but the connection carries on.
     Warning(String),
 }
 
-/// La respuesta a un comando, con sus datos ya interpretados.
+/// The response to a command, with its data already parsed.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Response<T> {
-    /// Los datos del comando.
+    /// The command's data.
     pub data: T,
-    /// La respuesta tal como llegó.
+    /// The response as it arrived.
     pub raw: RawResponse,
 }
 
@@ -132,10 +132,10 @@ enum Msg {
     Disconnect,
 }
 
-/// Cliente AMCP.
+/// AMCP client.
 ///
-/// Se crea dentro de un runtime de Tokio. Clonarlo es barato y todos los clones
-/// comparten la misma conexión. La conexión se cierra cuando se suelta el último.
+/// It is created inside a Tokio runtime. Cloning is cheap and all clones
+/// share the same connection. The connection closes when the last one is dropped.
 #[derive(Clone)]
 pub struct Client {
     tx: mpsc::UnboundedSender<Msg>,
@@ -149,8 +149,8 @@ impl std::fmt::Debug for Client {
     }
 }
 
-/// Un comando ya enviado, a la espera de su respuesta.
-#[must_use = "la respuesta se pierde si no se espera"]
+/// A command already sent, waiting for its response.
+#[must_use = "the response is lost unless it is awaited"]
 pub struct Pending<C: Command> {
     command: C,
     line: String,
@@ -158,12 +158,12 @@ pub struct Pending<C: Command> {
 }
 
 impl<C: Command> Pending<C> {
-    /// El texto que se mandó, sin el prefijo `REQ`.
+    /// The text that was sent, without the `REQ` prefix.
     pub fn line(&self) -> &str {
         &self.line
     }
 
-    /// Espera la respuesta de CasparCG.
+    /// Waits for the response from CasparCG.
     pub async fn response(self) -> Result<Response<C::Output>, Error> {
         let raw = self.reply.await.map_err(|_| Error::Disconnected)??;
         if raw.code >= 400 {
@@ -180,10 +180,10 @@ impl<C: Command> Pending<C> {
 }
 
 impl Client {
-    /// Crea el cliente y, salvo que `auto_connect` sea `false`, empieza a conectar.
+    /// Creates the client and, unless `auto_connect` is `false`, starts connecting.
     ///
-    /// No espera a que la conexión esté lista: para eso está [`Client::wait_connected`].
-    /// Debe llamarse dentro de un runtime de Tokio.
+    /// It does not wait for the connection to be ready: that is what [`Client::wait_connected`] is for.
+    /// Must be called inside a Tokio runtime.
     pub fn new(options: Options) -> Client {
         let (tx, rx) = mpsc::unbounded_channel();
         let (state_tx, state_rx) = watch::channel(ConnectionState::Disconnected);
@@ -204,20 +204,20 @@ impl Client {
         }
     }
 
-    /// Empieza a conectar, si no lo estaba haciendo.
+    /// Starts connecting, if it was not already.
     pub fn connect(&self) {
         let _ = self.tx.send(Msg::Connect { target: None });
     }
 
-    /// Cambia de servidor y conecta. Si había una conexión, la cierra.
+    /// Switches servers and connects. If there was a connection, it is closed.
     pub fn connect_to(&self, host: impl Into<String>, port: u16) {
         let _ = self.tx.send(Msg::Connect {
             target: Some((host.into(), port)),
         });
     }
 
-    /// Cierra la conexión y deja de reintentar. Los comandos que esperaban
-    /// respuesta fallan con [`Error::Disconnected`].
+    /// Closes the connection and stops retrying. Commands waiting for a
+    /// response fail with [`Error::Disconnected`].
     pub fn disconnect(&self) {
         let _ = self.tx.send(Msg::Disconnect);
     }
@@ -230,7 +230,7 @@ impl Client {
         matches!(*self.state.borrow(), ConnectionState::Connected(_))
     }
 
-    /// La versión del servidor, si hay conexión.
+    /// The server version, if connected.
     pub fn server_version(&self) -> Option<VersionInfo> {
         match &*self.state.borrow() {
             ConnectionState::Connected(info) => Some(info.clone()),
@@ -238,17 +238,17 @@ impl Client {
         }
     }
 
-    /// Un receptor que se entera de cada cambio de estado.
+    /// A receiver that learns of every state change.
     pub fn watch_state(&self) -> watch::Receiver<ConnectionState> {
         self.state.clone()
     }
 
-    /// Un receptor de avisos. Solo recibe lo que pase después de pedirlo.
+    /// A receiver of notices. It only gets what happens after it is requested.
     pub fn events(&self) -> broadcast::Receiver<Event> {
         self.events.subscribe()
     }
 
-    /// Espera hasta que la conexión esté lista, o falla con [`Error::Timeout`].
+    /// Waits until the connection is ready, or fails with [`Error::Timeout`].
     pub async fn wait_connected(&self, timeout: Duration) -> Result<VersionInfo, Error> {
         let mut state = self.state.clone();
         let wait = async {
@@ -264,9 +264,9 @@ impl Client {
         tokio::time::timeout(timeout, wait).await.unwrap_or(Err(Error::Timeout))
     }
 
-    /// Manda un comando y devuelve apenas quedó escrito en la conexión, sin
-    /// esperar la respuesta. Sirve para mandar varios comandos seguidos y esperar
-    /// las respuestas después.
+    /// Sends a command and returns as soon as it is written to the connection, without
+    /// waiting for the response. Useful for sending several commands in a row and awaiting
+    /// the responses afterwards.
     pub async fn send<C: Command>(&self, command: C) -> Result<Pending<C>, Error> {
         let version = match &*self.state.borrow() {
             ConnectionState::Connected(info) => info.version,
@@ -274,12 +274,10 @@ impl Client {
         };
         let line = command.to_amcp(version);
         if line.trim().is_empty() {
-            return Err(Error::InvalidCommand("el comando está vacío".to_owned()));
+            return Err(Error::InvalidCommand("the command is empty".to_owned()));
         }
         if line.contains(['\r', '\n']) {
-            return Err(Error::InvalidCommand(
-                "el comando contiene un salto de línea".to_owned(),
-            ));
+            return Err(Error::InvalidCommand("the command contains a line break".to_owned()));
         }
         let (sent_tx, sent_rx) = oneshot::channel();
         let (reply_tx, reply_rx) = oneshot::channel();
@@ -298,14 +296,14 @@ impl Client {
         })
     }
 
-    /// Manda un comando y espera su respuesta.
+    /// Sends a command and waits for its response.
     ///
-    /// Una respuesta de error de CasparCG (4xx o 5xx) es un [`Error::Command`].
+    /// An error response from CasparCG (4xx or 5xx) is an [`Error::Command`].
     pub async fn execute<C: Command>(&self, command: C) -> Result<C::Output, Error> {
         Ok(self.send(command).await?.response().await?.data)
     }
 
-    /// Manda `PING` y devuelve cuánto tardó la respuesta.
+    /// Sends `PING` and returns how long the response took.
     pub async fn ping(&self) -> Result<Duration, Error> {
         let (reply_tx, reply_rx) = oneshot::channel();
         self.tx.send(Msg::Ping { reply: reply_tx }).map_err(|_| Error::Closed)?;
@@ -313,13 +311,13 @@ impl Client {
     }
 }
 
-/// Cómo terminó una sesión con el servidor.
+/// How a session with the server ended.
 enum SessionEnd {
-    /// Se soltaron todos los clientes: la tarea termina.
+    /// All clients were dropped: the task ends.
     Shutdown,
-    /// Se pidió desconectar o cambiar de servidor: se vuelve al inicio sin esperar.
+    /// Disconnecting or switching servers was requested: go back to the start without waiting.
     Restart,
-    /// Se perdió la conexión: se espera antes de reintentar.
+    /// The connection was lost: wait before retrying.
     Lost,
 }
 
@@ -370,8 +368,8 @@ impl Actor {
         format!("{:x}", self.next_id)
     }
 
-    /// Atiende un mensaje cuando no hay conexión. Devuelve `true` si cambió lo
-    /// que hay que hacer (conectar, desconectar o cambiar de servidor).
+    /// Handles a message while not connected. Returns `true` if what has to be
+    /// done changed (connect, disconnect or switch servers).
     fn handle_offline(&mut self, msg: Msg) -> bool {
         match msg {
             Msg::Request { sent, .. } => {
@@ -435,13 +433,13 @@ impl Actor {
                     SessionEnd::Lost => None,
                 },
                 Some(Ok(Err(error))) => Some(error.to_string()),
-                Some(Err(_)) => Some("se agotó el tiempo para conectar".to_owned()),
+                Some(Err(_)) => Some("timed out while connecting".to_owned()),
             };
             if let Some(failure) = failure {
                 self.emit(Event::ConnectFailed(failure));
             }
 
-            // Espera antes de reintentar, sin dejar de atender mensajes.
+            // Wait before retrying, while still handling messages.
             let wait = tokio::time::sleep(self.options.reconnect_delay);
             tokio::pin!(wait);
             loop {
@@ -460,7 +458,7 @@ impl Actor {
         match tokio::time::timeout(self.options.request_timeout, writer.write_all(text.as_bytes())).await {
             Ok(Ok(())) => Ok(()),
             Ok(Err(error)) => Err(error.to_string()),
-            Err(_) => Err("se agotó el tiempo al escribir en la conexión".to_owned()),
+            Err(_) => Err("timed out writing to the connection".to_owned()),
         }
     }
 
@@ -493,11 +491,11 @@ impl Actor {
             timer.set_missed_tick_behavior(MissedTickBehavior::Delay);
             timer
         });
-        // Momento en que se mandó el PING más antiguo que sigue sin respuesta.
+        // When the oldest still-unanswered PING was sent.
         let mut unanswered_ping: Option<Instant> = None;
 
-        // Saludo: con vigilancia, la conexión se da por buena cuando llega el
-        // primer PONG, y recién entonces se pregunta la versión.
+        // Handshake: with the watchdog on, the connection is considered good when the
+        // first PONG arrives, and only then is the version requested.
         let mut handshake_deadline = Some(Instant::now() + request_timeout);
         let mut stage = Stage::AwaitingPong;
         let first = if ping_interval.is_some() {
@@ -607,10 +605,10 @@ impl Actor {
                                             };
                                             match &version {
                                                 Some(info) if !info.detected => self.emit(Event::Warning(format!(
-                                                    "versión de CasparCG no soportada: {}", info.full_version
+                                                    "unsupported CasparCG version: {}", info.full_version
                                                 ))),
                                                 None => self.emit(Event::Warning(format!(
-                                                    "CasparCG no informó su versión: {} {}", response.code, response.text
+                                                    "CasparCG did not report its version: {} {}", response.code, response.text
                                                 ))),
                                                 _ => {}
                                             }
@@ -662,11 +660,11 @@ impl Actor {
                         if handshake_deadline.is_some_and(|deadline| deadline <= now) {
                             handshake_deadline = None;
                             match stage {
-                                // Nunca llegó el primer PONG: el servidor no está respondiendo.
+                                // The first PONG never arrived: the server is not answering.
                                 Stage::AwaitingPong => break 'session (SessionEnd::Lost, DisconnectReason::PingTimeout),
-                                // Responde PING pero no VERSION: se sigue con la versión por defecto.
+                                // It answers PING but not VERSION: carry on with the default version.
                                 Stage::AwaitingVersion { .. } => {
-                                    self.emit(Event::Warning("CasparCG no respondió VERSION a tiempo".to_owned()));
+                                    self.emit(Event::Warning("CasparCG did not answer VERSION in time".to_owned()));
                                     self.ready(&mut stage, None);
                                 }
                                 Stage::Ready => {}
@@ -694,8 +692,8 @@ impl Actor {
             self.emit(Event::Disconnected(reason));
         } else if matches!(end, SessionEnd::Lost) {
             self.emit(Event::ConnectFailed(match reason {
-                DisconnectReason::PingTimeout => "CasparCG no respondió PING".to_owned(),
-                DisconnectReason::ClosedByServer => "CasparCG cerró la conexión".to_owned(),
+                DisconnectReason::PingTimeout => "CasparCG did not answer PING".to_owned(),
+                DisconnectReason::ClosedByServer => "CasparCG closed the connection".to_owned(),
                 DisconnectReason::Io(error) => error,
                 DisconnectReason::Requested => String::new(),
             }));

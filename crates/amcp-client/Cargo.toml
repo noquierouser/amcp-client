@@ -11,7 +11,7 @@ categories = ["network-programming", "multimedia::video"]
 publish = false
 
 [features]
-# Servidor AMCP simulado, para probar programas que usan esta biblioteca sin un CasparCG real.
+# Simulated AMCP server, to test programs that use this library without a real CasparCG.
 mock-server = []
 
 [dependencies]

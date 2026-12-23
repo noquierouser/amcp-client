@@ -1,8 +1,8 @@
-//! Los comandos AMCP con tipos.
+//! Typed AMCP commands.
 //!
-//! Cada comando es una estructura que sabe dos cosas: cómo se escribe como texto
-//! AMCP y cómo se interpreta su respuesta. Ninguna de las dos necesita red, así
-//! que se prueban comparando texto.
+//! Each command is a struct that knows two things: how it is written as AMCP
+//! text and how its response is parsed. Neither needs the network, so both
+//! are tested by comparing text.
 
 mod info;
 mod playback;
@@ -18,18 +18,18 @@ pub use query::{
 use crate::protocol::RawResponse;
 use crate::types::Version;
 
-/// Un comando AMCP.
+/// An AMCP command.
 pub trait Command {
-    /// Lo que entrega el comando cuando CasparCG responde bien.
+    /// What the command returns when CasparCG answers successfully.
     type Output;
 
-    /// El texto del comando, sin el prefijo `REQ` ni el fin de línea.
+    /// The command text, without the `REQ` prefix or the line ending.
     ///
-    /// `version` es la familia del servidor, para los comandos que se escriben
-    /// distinto según la versión.
+    /// `version` is the server family, for commands that are written
+    /// differently depending on the version.
     fn to_amcp(&self, version: Version) -> String;
 
-    /// Interpreta una respuesta exitosa (código menor que 400).
+    /// Parses a successful response (code below 400).
     fn parse_response(&self, response: &RawResponse) -> Result<Self::Output, String>;
 }
 
@@ -45,12 +45,12 @@ impl<C: Command + ?Sized> Command for &C {
     }
 }
 
-/// Valor de un parámetro adicional.
+/// Value of an extra parameter.
 #[derive(Debug, Clone, PartialEq)]
 pub enum CustomValue {
-    /// Solo el nombre, sin valor: `LOOP`.
+    /// Just the name, with no value: `LOOP`.
     Flag,
-    /// Texto. Se manda entre comillas.
+    /// Text. Sent in quotes.
     Text(String),
     Int(i64),
     Float(f64),
@@ -101,8 +101,8 @@ impl From<bool> for CustomValue {
     }
 }
 
-/// Parámetros adicionales que se agregan al final de un comando, en el orden en
-/// que se pusieron. Sirven para lo que la biblioteca todavía no cubre con tipos.
+/// Extra parameters appended to the end of a command, in the order they were
+/// added. They cover what the library does not yet model with types.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct CustomParams(Vec<(String, CustomValue)>);
 
@@ -137,11 +137,11 @@ impl CustomParams {
     }
 }
 
-/// Pone un texto entre comillas para que CasparCG lo lea como un solo parámetro.
+/// Quotes a text so that CasparCG reads it as a single parameter.
 ///
-/// CasparCG trata `\` como inicio de una secuencia de escape y `"` como fin del
-/// texto, así que los dos se escapan. Un salto de línea se manda como `\n`.
-/// `casparcg-connection` no escapa nada: ahí una ruta con `\` llega alterada.
+/// CasparCG treats `\` as the start of an escape sequence and `"` as the end of
+/// the text, so both are escaped. A line break is sent as `\n`.
+/// `casparcg-connection` escapes nothing: there a path with `\` arrives altered.
 pub fn quote(value: &str) -> String {
     let mut out = String::with_capacity(value.len() + 2);
     out.push('"');
@@ -158,8 +158,8 @@ pub fn quote(value: &str) -> String {
     out
 }
 
-/// Deja un parámetro tal cual si CasparCG lo lee como una sola palabra, y entre
-/// comillas si no.
+/// Leaves a parameter as it is if CasparCG reads it as a single word, and
+/// quotes it otherwise.
 pub fn token(value: &str) -> String {
     let needs_quotes = value.is_empty()
         || value
@@ -168,7 +168,7 @@ pub fn token(value: &str) -> String {
     if needs_quotes { quote(value) } else { value.to_owned() }
 }
 
-/// Arma el texto de un comando juntando partes con un espacio.
+/// Builds the text of a command by joining parts with a space.
 pub(crate) struct Line(String);
 
 impl Line {
@@ -176,7 +176,7 @@ impl Line {
         Line(command.to_owned())
     }
 
-    /// Agrega una parte. Las partes vacías se omiten.
+    /// Adds a part. Empty parts are skipped.
     pub(crate) fn push(&mut self, part: impl AsRef<str>) {
         let part = part.as_ref();
         if part.is_empty() {
@@ -202,20 +202,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn comillas_y_escapes() {
+    fn quotes_and_escapes() {
         assert_eq!(quote("AMB"), "\"AMB\"");
-        assert_eq!(quote("con espacio"), "\"con espacio\"");
+        assert_eq!(quote("with space"), "\"with space\"");
         assert_eq!(quote(r"carpeta\clip"), r#""carpeta\\clip""#);
-        assert_eq!(quote(r#"dice "hola""#), r#""dice \"hola\"""#);
-        assert_eq!(quote("dos\r\nlíneas"), r#""dos\nlíneas""#);
+        assert_eq!(quote(r#"says "hello""#), r#""says \"hello\"""#);
+        assert_eq!(quote("two\r\nlines"), r#""two\nlines""#);
         assert_eq!(quote(""), "\"\"");
     }
 
     #[test]
-    fn palabra_o_comillas() {
+    fn word_or_quotes() {
         assert_eq!(token("SEEK"), "SEEK");
         assert_eq!(token("50"), "50");
-        assert_eq!(token("dos palabras"), "\"dos palabras\"");
+        assert_eq!(token("two words"), "\"two words\"");
         assert_eq!(token(""), "\"\"");
         assert_eq!(token("a(b)"), "\"a(b)\"");
     }

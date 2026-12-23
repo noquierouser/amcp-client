@@ -1,11 +1,11 @@
-//! Se suscribe al estado OSC de un CasparCG y muestra lo que llega.
+//! Subscribes to the OSC state of a CasparCG and prints what arrives.
 //!
 //! ```text
-//! cargo run --example osc_dump -- 127.0.0.1 5250 [segundos] [comando AMCP...]
+//! cargo run --example osc_dump -- 127.0.0.1 5250 [seconds] [AMCP command...]
 //! ```
 //!
-//! CasparCG manda el OSC a la dirección desde la que ve llegar la conexión AMCP, así
-//! que este programa tiene que correr donde esa dirección lo alcance.
+//! CasparCG sends OSC to the address it sees the AMCP connection coming from, so
+//! this program has to run where that address can reach it.
 
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -49,9 +49,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     let tags = bytes_per_tag.len();
-    println!("# {packets} paquetes en {tags} estados; {} rutas distintas", last.len());
+    println!("# {packets} packets in {tags} states; {} distinct paths", last.len());
     if let (Some(first), Some(last)) = (bytes_per_tag.keys().next(), bytes_per_tag.keys().last()) {
-        println!("# contador del lote: de {first} a {last}");
+        println!("# bundle counter: from {first} to {last}");
     }
     Ok(())
 }

@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
-# Ejecuta cargo dentro del contenedor oficial de Rust, para compilar y probar sin
-# tener Rust instalado en el equipo. Con Rust instalado, basta usar `cargo` directo.
+# Runs cargo inside the official Rust container, to build and test without
+# having Rust installed on the machine. With Rust installed, just use `cargo`.
 #   tools/cargo.sh test
 #   tools/cargo.sh clippy --all-targets
-# Usa la red del equipo, así las pruebas alcanzan el CasparCG de pruebas en 127.0.0.1.
-# Con CARGO_NETWORK=container:amcp-client-test comparte la red del CasparCG de pruebas:
-# hace falta para recibir su OSC, que vuelve a la dirección del cliente AMCP.
+# Uses the host network, so tests reach the test CasparCG on 127.0.0.1.
+# With CARGO_NETWORK=container:amcp-client-test it shares the network of the test
+# CasparCG: needed to receive its OSC, which goes back to the AMCP client's address.
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 IMAGE=${RUST_IMAGE:-docker.io/library/rust:slim}
-# Sin reetiquetar la carpeta para SELinux (nada de `:Z`): dentro de ella están los
-# medios y registros que usa el contenedor de CasparCG, y reetiquetarlos se los quita.
+# No SELinux relabelling of the folder (no `:Z`): it holds the media and logs the
+# CasparCG container uses, and relabelling them takes them away from it.
 exec podman run --rm --network "${CARGO_NETWORK:-host}" --security-opt label=disable \
   -v "$ROOT":/work -w /work \
   -v overtime-cargo-registry:/usr/local/cargo/registry \

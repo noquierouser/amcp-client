@@ -1,28 +1,28 @@
-//! Valores con nombre que aparecen en los comandos: versiones, transiciones y modos.
+//! Named values that appear in commands: versions, transitions and modes.
 
 use std::fmt;
 
-/// Familia de versiones de CasparCG, como las distingue `casparcg-connection`.
+/// CasparCG version family, as `casparcg-connection` tells them apart.
 ///
-/// Solo importa para armar el texto de los comandos. Hoy la única diferencia es
-/// la de 2.1, que usa otros nombres para los filtros al cargar un clip.
+/// It only matters when building command text. Today the only difference is
+/// 2.1, which uses other names for the filters when loading a clip.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Version {
     /// CasparCG 2.1.x
     V21,
     /// CasparCG 2.2.x
     V22,
-    /// CasparCG 2.3 en adelante, incluidas 2.4 y 2.5.
+    /// CasparCG 2.3 and later, including 2.4 and 2.5.
     V23,
 }
 
 impl Version {
-    /// La familia que se asume cuando no se sabe la versión del servidor.
+    /// The family assumed when the server version is unknown.
     pub const DEFAULT: Version = Version::V23;
 
-    /// Deduce la familia desde el texto que responde `VERSION`, por ejemplo
-    /// `2.5.1 N/A Stable`. Devuelve `None` si la versión no está soportada
-    /// (2.0 y anteriores) o si el texto no se entiende.
+    /// Works out the family from the text `VERSION` answers, for example
+    /// `2.5.1 N/A Stable`. Returns `None` if the version is not supported
+    /// (2.0 and earlier) or the text cannot be understood.
     pub fn detect(full_version: &str) -> Option<Version> {
         let mut parts = full_version.trim().split('.');
         let major: u32 = leading_number(parts.next()?)?;
@@ -47,15 +47,15 @@ fn leading_number(text: &str) -> Option<u32> {
     digits.parse().ok()
 }
 
-/// Lo que se sabe de la versión del servidor al que se está conectado.
+/// What is known about the version of the connected server.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VersionInfo {
-    /// Familia con la que se arman los comandos.
+    /// The family commands are built for.
     pub version: Version,
-    /// Texto completo que respondió el servidor. Vacío si no respondió.
+    /// The full text the server answered. Empty if it did not answer.
     pub full_version: String,
-    /// `false` si el servidor no respondió `VERSION` o respondió una versión
-    /// no soportada, y `version` es solo la que se asume.
+    /// `false` if the server did not answer `VERSION` or answered an unsupported
+    /// version, in which case `version` is only the assumed one.
     pub detected: bool,
 }
 
@@ -66,10 +66,10 @@ macro_rules! amcp_enum {
         pub enum $name { $($(#[$vmeta])* $variant,)+ }
 
         impl $name {
-            /// Todas las variantes.
+            /// All the variants.
             pub const ALL: &'static [$name] = &[$($name::$variant,)+];
 
-            /// El texto que se manda en el comando.
+            /// The text sent in the command.
             pub fn as_str(&self) -> &'static str {
                 match self { $($name::$variant => $text,)+ }
             }
@@ -84,36 +84,36 @@ macro_rules! amcp_enum {
 }
 
 amcp_enum! {
-    /// Tipo de transición simple. El sting es aparte, ver [`Transition`].
+    /// A simple transition type. The sting is separate, see [`Transition`].
     TransitionType {
         Cut => "CUT",
         Mix => "MIX",
         Push => "PUSH",
         Wipe => "WIPE",
         Slide => "SLIDE",
-        /// Disponible en CasparCG 2.5. No está en `casparcg-connection`.
+        /// Available in CasparCG 2.5. Not in `casparcg-connection`.
         FadeCut => "FADECUT",
-        /// Disponible en CasparCG 2.5. No está en `casparcg-connection`.
+        /// Available in CasparCG 2.5. Not in `casparcg-connection`.
         CutFade => "CUTFADE",
-        /// Disponible en CasparCG 2.5. No está en `casparcg-connection`.
+        /// Available in CasparCG 2.5. Not in `casparcg-connection`.
         VFade => "VFADE",
     }
 }
 
 amcp_enum! {
-    /// Dirección de las transiciones que se mueven.
+    /// Direction of the transitions that move.
     Direction {
         Left => "LEFT",
         Right => "RIGHT",
-        /// Disponible en CasparCG 2.5. No está en `casparcg-connection`.
+        /// Available in CasparCG 2.5. Not in `casparcg-connection`.
         Up => "UP",
-        /// Disponible en CasparCG 2.5. No está en `casparcg-connection`.
+        /// Available in CasparCG 2.5. Not in `casparcg-connection`.
         Down => "DOWN",
     }
 }
 
 amcp_enum! {
-    /// Curva de la animación de una transición.
+    /// Animation curve of a transition.
     Tween {
         Linear => "LINEAR",
         None => "EASENONE",
@@ -152,7 +152,7 @@ amcp_enum! {
         InBack => "EASEINBACK",
         OutBack => "EASEOUTBACK",
         InOutBack => "EASEINOUTBACK",
-        /// El nombre lleva una `T` de más (`OUTINT`). Así se llama en CasparCG.
+        /// The name has an extra `T` (`OUTINT`). That is what CasparCG calls it.
         OutInBack => "EASEOUTINTBACK",
         OutBounce => "EASEOUTBOUNCE",
         InBounce => "EASEINBOUNCE",
@@ -162,7 +162,7 @@ amcp_enum! {
 }
 
 amcp_enum! {
-    /// Cómo se ajusta un archivo o imagen al tamaño del canal. Desde CasparCG 2.5.0.
+    /// How a file or image is fitted to the channel size. Since CasparCG 2.5.0.
     ScaleMode {
         Stretch => "STRETCH",
         Fit => "FIT",
@@ -173,27 +173,27 @@ amcp_enum! {
     }
 }
 
-/// Transición al cargar o reproducir un clip.
+/// Transition used when loading or playing a clip.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Transition {
-    /// Corte, mezcla, empuje y las demás transiciones simples.
+    /// Cut, mix, push and the other simple transitions.
     Basic {
         kind: TransitionType,
-        /// Duración en cuadros.
+        /// Duration in frames.
         duration: u32,
         tween: Option<Tween>,
         direction: Option<Direction>,
     },
-    /// Transición con una máscara animada.
+    /// Transition with an animated mask.
     Sting(Sting),
 }
 
-/// Parámetros de una transición de tipo sting.
+/// Parameters of a sting transition.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Sting {
     pub mask_file: String,
     pub overlay_file: Option<String>,
-    /// Cuadro en que se cambia de un clip al otro (`TRIGGER_POINT`).
+    /// Frame at which one clip is swapped for the other (`TRIGGER_POINT`).
     pub delay: Option<u32>,
     pub audio_fade_start: Option<u32>,
     pub audio_fade_duration: Option<u32>,
@@ -224,7 +224,7 @@ impl Transition {
         })
     }
 
-    /// Fija la curva. No tiene efecto en un sting.
+    /// Sets the curve. Has no effect on a sting.
     pub fn tween(mut self, value: Tween) -> Self {
         if let Transition::Basic { tween, .. } = &mut self {
             *tween = Some(value);
@@ -232,7 +232,7 @@ impl Transition {
         self
     }
 
-    /// Fija la dirección. No tiene efecto en un sting.
+    /// Sets the direction. Has no effect on a sting.
     pub fn direction(mut self, value: Direction) -> Self {
         if let Transition::Basic { direction, .. } = &mut self {
             *direction = Some(value);
@@ -246,28 +246,28 @@ mod tests {
     use super::*;
 
     #[test]
-    fn detecta_la_familia_de_version() {
-        // Los mismos casos de `casparcg-connection`.
+    fn detects_the_version_family() {
+        // The same cases as `casparcg-connection`.
         assert_eq!(Version::detect("2.1.0.f207a33 STABLE"), Some(Version::V21));
         assert_eq!(Version::detect("2.2.0 66a9e3e2 Stable"), Some(Version::V22));
         assert_eq!(Version::detect("2.3.0 N/A Stable"), Some(Version::V23));
         assert_eq!(Version::detect("2.0.7.e9fc25a Stable"), None);
         assert_eq!(Version::detect("2.4.0 N/A Stable"), Some(Version::V23));
-        // Respuesta real de un CasparCG 2.5.1.
+        // Real response from a CasparCG 2.5.1.
         assert_eq!(Version::detect("2.5.1 N/A Stable"), Some(Version::V23));
         assert_eq!(Version::detect("3.0.0"), Some(Version::V23));
         assert_eq!(Version::detect("1.8.0"), None);
         assert_eq!(Version::detect(""), None);
-        assert_eq!(Version::detect("no es una versión"), None);
+        assert_eq!(Version::detect("not a version"), None);
     }
 
     #[test]
-    fn las_familias_se_ordenan() {
+    fn families_are_ordered() {
         assert!(Version::V21 < Version::V22 && Version::V22 < Version::V23);
     }
 
     #[test]
-    fn nombres_de_tween_son_los_del_servidor() {
+    fn tween_names_match_the_server() {
         assert_eq!(Tween::ALL.len(), 42);
         assert_eq!(Tween::OutInBack.as_str(), "EASEOUTINTBACK");
         for tween in Tween::ALL {

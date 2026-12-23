@@ -1,8 +1,8 @@
-//! Cliente AMCP asíncrono para CasparCG Server.
+//! Asynchronous AMCP client for CasparCG Server.
 //!
-//! Es una reimplementación en Rust de
-//! [`casparcg-connection`](https://github.com/SuperFlyTV/casparcg-connection) de
-//! SuperFly.tv, hecha primero para CasparCG 2.5.
+//! A Rust reimplementation of
+//! [`casparcg-connection`](https://github.com/SuperFlyTV/casparcg-connection) by
+//! SuperFly.tv, built for CasparCG 2.5 first.
 //!
 //! ```no_run
 //! use amcp_client::{Client, Options};
@@ -14,18 +14,18 @@
 //! client.wait_connected(Duration::from_secs(10)).await?;
 //!
 //! client.execute(Play::new(1, 10).clip("AMB")).await?;
-//! client.execute(Loadbg::new(1, 10, "SIGUIENTE").auto(true)).await?;
+//! client.execute(Loadbg::new(1, 10, "NEXT").auto(true)).await?;
 //! # Ok(())
 //! # }
 //! ```
 //!
-//! # Cómo está armada
+//! # How it is put together
 //!
-//! - [`protocol`]: el texto del protocolo, sin red. Convierte bytes en respuestas.
-//! - [`command`]: los comandos con tipos. Cada uno sabe escribirse y leer su respuesta.
-//! - [`Client`]: la conexión, con reconexión, vigilancia por `PING` y tiempos de espera.
-//! - [`osc`]: el estado que CasparCG publica por OSC.
-//! - `mock` (con la característica `mock-server`): un servidor AMCP simulado para pruebas.
+//! - [`protocol`]: the protocol text, with no network. Turns bytes into responses.
+//! - [`command`]: typed commands. Each one knows how to write itself and read its response.
+//! - [`Client`]: the connection, with reconnection, a `PING` watchdog and timeouts.
+//! - [`osc`]: the state CasparCG publishes over OSC.
+//! - `mock` (behind the `mock-server` feature): a simulated AMCP server for tests.
 
 mod client;
 pub mod command;

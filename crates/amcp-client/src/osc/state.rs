@@ -1,18 +1,18 @@
-//! El estado de los canales, armado a partir de los paquetes OSC.
+//! The state of the channels, built from the OSC packets.
 //!
-//! CasparCG publica por OSC el estado completo de cada canal en cada cuadro: no manda
-//! cambios, manda todo otra vez. Lo que deja de existir (una capa que se limpió, el
-//! tiempo de un clip que terminó) simplemente deja de venir. [`OscState`] junta esos
-//! paquetes y mantiene la última foto de cada canal.
+//! CasparCG publishes the full state of each channel over OSC on every frame: it does not send
+//! changes, it sends everything again. What stops existing (a layer that was cleared, the
+//! time of a clip that ended) simply stops coming. [`OscState`] gathers those
+//! packets and keeps the latest snapshot of each channel.
 
 use std::collections::BTreeMap;
 use std::time::Instant;
 
 use super::codec::{OscPacket, OscValue};
 
-/// Si llega un contador menor que el vigente por hasta esta diferencia, se toma como un
-/// paquete atrasado y se descarta. Si es menor por más, se asume que el servidor
-/// reinició (su contador parte de cero) y el canal se arma de nuevo.
+/// If a counter arrives that is lower than the current one by up to this much, it is taken as a
+/// late packet and dropped. If it is lower by more, the server is assumed to have
+/// restarted (its counter starts from zero) and the channel is rebuilt.
 const REORDER_WINDOW: u64 = 1024;
 
 #[derive(Debug, Clone)]
@@ -21,7 +21,7 @@ struct Entry {
     generation: u64,
 }
 
-/// La última foto conocida de un canal.
+/// The latest known snapshot of a channel.
 #[derive(Debug, Clone, Default)]
 pub struct ChannelState {
     values: BTreeMap<String, Entry>,
@@ -31,28 +31,28 @@ pub struct ChannelState {
 }
 
 impl ChannelState {
-    /// Los valores de una ruta relativa al canal, por ejemplo
+    /// The values of a path relative to the channel, for example
     /// `stage/layer/10/foreground/file/time`.
     pub fn get(&self, path: &str) -> Option<&[OscValue]> {
         self.values.get(path).map(|e| e.args.as_slice())
     }
 
-    /// Todas las rutas vigentes del canal con sus valores, en orden alfabético.
+    /// Every current path of the channel with its values, in alphabetical order.
     pub fn iter(&self) -> impl Iterator<Item = (&str, &[OscValue])> {
         self.values.iter().map(|(k, e)| (k.as_str(), e.args.as_slice()))
     }
 
-    /// El formato de video, por ejemplo `720p2500`.
+    /// The video format, for example `720p2500`.
     pub fn format(&self) -> Option<&str> {
         self.get("format")?.first()?.as_str()
     }
 
-    /// Los cuadros por segundo como fracción: `(25, 1)` o `(30000, 1001)`.
+    /// Frames per second as a fraction: `(25, 1)` or `(30000, 1001)`.
     pub fn framerate(&self) -> Option<(i64, i64)> {
         pair_i64(self.get("framerate")?)
     }
 
-    /// Los números de las capas que el canal informa, de menor a mayor.
+    /// The numbers of the layers the channel reports, in ascending order.
     pub fn layers(&self) -> Vec<u32> {
         let mut layers = Vec::new();
         for key in self.values.range("stage/layer/".to_owned()..).map(|(k, _)| k) {
@@ -70,23 +70,23 @@ impl ChannelState {
         layers
     }
 
-    /// Una capa del canal. Siempre devuelve algo: si la capa no existe, sus datos vienen vacíos.
+    /// A layer of the channel. It always returns something: if the layer does not exist, its data is empty.
     pub fn layer(&self, layer: u32) -> LayerState<'_> {
         LayerState { channel: self, layer }
     }
 
-    /// Cuándo llegó el último paquete de este canal. Sirve para notar que el OSC se calló.
+    /// When the last packet for this channel arrived. Useful to notice that OSC went quiet.
     pub fn updated(&self) -> Option<Instant> {
         self.updated
     }
 
-    /// El contador del último lote recibido para este canal.
+    /// The counter of the last bundle received for this channel.
     pub fn time_tag(&self) -> Option<u64> {
         self.tag
     }
 }
 
-/// Una capa dentro de un [`ChannelState`].
+/// A layer inside a [`ChannelState`].
 #[derive(Debug, Clone, Copy)]
 pub struct LayerState<'a> {
     channel: &'a ChannelState,
@@ -98,7 +98,7 @@ impl<'a> LayerState<'a> {
         self.layer
     }
 
-    /// Lo que la capa está mostrando.
+    /// What the layer is showing.
     pub fn foreground(&self) -> ProducerState<'a> {
         ProducerState {
             channel: self.channel,
@@ -106,7 +106,7 @@ impl<'a> LayerState<'a> {
         }
     }
 
-    /// Lo que la capa tiene cargado para después (`LOADBG`).
+    /// What the layer has loaded for later (`LOADBG`).
     pub fn background(&self) -> ProducerState<'a> {
         ProducerState {
             channel: self.channel,
@@ -114,13 +114,13 @@ impl<'a> LayerState<'a> {
         }
     }
 
-    /// Si el canal informa esta capa.
+    /// Whether the channel reports this layer.
     pub fn exists(&self) -> bool {
         self.foreground().producer().is_some() || self.background().producer().is_some()
     }
 }
 
-/// El primer plano o el segundo plano de una capa.
+/// The foreground or the background of a layer.
 #[derive(Debug, Clone)]
 pub struct ProducerState<'a> {
     channel: &'a ChannelState,
@@ -128,7 +128,7 @@ pub struct ProducerState<'a> {
 }
 
 impl<'a> ProducerState<'a> {
-    /// Los valores de una ruta relativa a este plano, por ejemplo `file/time`.
+    /// The values of a path relative to this producer, for example `file/time`.
     pub fn get(&self, path: &str) -> Option<&'a [OscValue]> {
         self.channel.get(&format!("{}{path}", self.prefix))
     }
@@ -137,44 +137,44 @@ impl<'a> ProducerState<'a> {
         self.get(path)?.first()?.as_str()
     }
 
-    /// El tipo de productor: `ffmpeg`, `image`, `transition`, `empty`, etc.
+    /// The producer type: `ffmpeg`, `image`, `transition`, `empty`, etc.
     ///
-    /// Mientras dura una transición, y también durante los primeros cuadros de un
-    /// `PLAY` directo, vale `transition`; el productor de destino está en
+    /// While a transition runs, and also during the first frames of a direct
+    /// `PLAY`, it is `transition`; the destination producer is in
     /// [`ProducerState::transition`].
     pub fn producer(&self) -> Option<&'a str> {
         self.text("producer")
     }
 
-    /// Si no hay nada: la capa no existe o su productor es `empty`.
+    /// Whether there is nothing: the layer does not exist or its producer is `empty`.
     pub fn is_empty(&self) -> bool {
         matches!(self.producer(), None | Some("empty"))
     }
 
-    /// El nombre del clip, como lo conoce CasparCG (sin carpeta de medios ni extensión).
-    /// Las imágenes fijas no lo informan; para ellas está [`ProducerState::file_path`].
+    /// The clip name, as CasparCG knows it (without media folder or extension).
+    /// Stills do not report it; for them there is [`ProducerState::file_path`].
     pub fn file_name(&self) -> Option<&'a str> {
         self.text("file/name")
     }
 
-    /// La ruta completa del archivo en el servidor.
+    /// The full path of the file on the server.
     pub fn file_path(&self) -> Option<&'a str> {
         self.text("file/path")
     }
 
-    /// `(posición, duración)` en segundos. La posición se mide desde el inicio del
-    /// archivo, no desde el punto de entrada. Solo viene mientras el clip corre o está en pausa.
+    /// `(position, duration)` in seconds. The position is measured from the start of the
+    /// file, not from the in point. It only comes while the clip is running or paused.
     pub fn time(&self) -> Option<(f64, f64)> {
         pair_f64(self.get("file/time")?)
     }
 
-    /// `(entrada, duración)` del tramo que se reproduce, en segundos.
+    /// `(in point, duration)` of the section being played, in seconds.
     pub fn clip(&self) -> Option<(f64, f64)> {
         pair_f64(self.get("file/clip")?)
     }
 
-    /// Los segundos que faltan para que termine el tramo que se reproduce, calculados
-    /// con [`ProducerState::time`] y [`ProducerState::clip`].
+    /// The seconds left until the section being played ends, computed
+    /// from [`ProducerState::time`] and [`ProducerState::clip`].
     pub fn remaining(&self) -> Option<f64> {
         let (position, total) = self.time()?;
         let end = match self.clip() {
@@ -192,13 +192,13 @@ impl<'a> ProducerState<'a> {
         self.get("loop")?.first()?.as_bool()
     }
 
-    /// Los cuadros que faltan para que entre el segundo plano. CasparCG solo lo informa
-    /// cuando hay un `LOADBG ... AUTO` esperando.
+    /// The frames left until the background takes over. CasparCG only reports it
+    /// when a `LOADBG ... AUTO` is waiting.
     pub fn frames_left(&self) -> Option<i64> {
         self.get("frames_left")?.first()?.as_i64()
     }
 
-    /// La transición en curso, o la que está preparada si este es el segundo plano.
+    /// The running transition, or the prepared one if this is the background.
     pub fn transition(&self) -> Option<TransitionState<'a>> {
         let kind = self.text("transition/type")?;
         Some(TransitionState {
@@ -210,15 +210,15 @@ impl<'a> ProducerState<'a> {
     }
 }
 
-/// Una transición informada por OSC.
+/// A transition reported over OSC.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TransitionState<'a> {
-    /// `cut`, `mix`, `push`, `wipe`, `slide`, etc., en minúsculas.
+    /// `cut`, `mix`, `push`, `wipe`, `slide`, etc., in lower case.
     pub kind: &'a str,
-    /// El tipo de productor hacia el que va la transición.
+    /// The producer type the transition is going to.
     pub producer: Option<&'a str>,
     pub direction: Option<&'a str>,
-    /// `(cuadro actual, cuadros totales)`. Solo viene mientras la transición corre.
+    /// `(current frame, total frames)`. It only comes while the transition runs.
     pub frame: Option<(i64, i64)>,
 }
 
@@ -230,7 +230,7 @@ fn pair_i64(args: &[OscValue]) -> Option<(i64, i64)> {
     Some((args.first()?.as_i64()?, args.get(1)?.as_i64()?))
 }
 
-/// La última foto de todos los canales, armada con los paquetes que se le van pasando.
+/// The latest snapshot of every channel, built from the packets it is fed.
 ///
 /// ```no_run
 /// # async fn demo() -> Result<(), Box<dyn std::error::Error>> {
@@ -243,15 +243,15 @@ fn pair_i64(args: &[OscValue]) -> Option<(i64, i64)> {
 ///     state.apply(&received.packet);
 ///     if let Some(channel) = state.channel(1) {
 ///         let foreground = channel.layer(10).foreground();
-///         println!("{:?} faltan {:?} s", foreground.file_name(), foreground.remaining());
+///         println!("{:?}: {:?} s left", foreground.file_name(), foreground.remaining());
 ///     }
 /// }
 /// # }
 /// ```
 ///
-/// Los valores nuevos se ven de inmediato. Lo que desaparece se retira un cuadro
-/// después: el estado de un canal puede venir repartido en varios paquetes, y recién
-/// al llegar el cuadro siguiente se sabe que el anterior estaba completo.
+/// New values are visible immediately. What disappears is removed one frame
+/// later: the state of a channel can come split across several packets, and only
+/// when the next frame arrives is the previous one known to be complete.
 #[derive(Debug, Clone, Default)]
 pub struct OscState {
     channels: BTreeMap<u32, ChannelState>,
@@ -263,7 +263,7 @@ impl OscState {
         Self::default()
     }
 
-    /// Incorpora un paquete. Devuelve los canales que traía, sin repetir.
+    /// Takes in a packet. Returns the channels it carried, without repeats.
     pub fn apply(&mut self, packet: &OscPacket) -> Vec<u32> {
         let now = Instant::now();
         let mut touched: Vec<u32> = Vec::new();
@@ -311,18 +311,18 @@ impl OscState {
         self.channels.get(&channel)
     }
 
-    /// Los canales conocidos, de menor a mayor.
+    /// The known channels, in ascending order.
     pub fn channels(&self) -> impl Iterator<Item = (u32, &ChannelState)> {
         self.channels.iter().map(|(n, c)| (*n, c))
     }
 
-    /// Los valores de una dirección OSC que no pertenece a ningún canal.
+    /// The values of an OSC address that belongs to no channel.
     pub fn other(&self, address: &str) -> Option<&[OscValue]> {
         self.other.get(address).map(Vec::as_slice)
     }
 
-    /// Olvida todo. Hay que llamarlo al perder la conexión con el servidor: lo que
-    /// quedó guardado ya no describe nada.
+    /// Forgets everything. Call it when the connection to the server is lost: what
+    /// was kept no longer describes anything.
     pub fn clear(&mut self) {
         self.channels.clear();
         self.other.clear();
@@ -330,8 +330,8 @@ impl OscState {
 }
 
 impl ChannelState {
-    /// Prepara el canal para recibir un paquete con ese contador. Devuelve `false`
-    /// si el paquete está atrasado y hay que descartarlo.
+    /// Prepares the channel to take a packet with that counter. Returns `false`
+    /// if the packet is late and must be dropped.
     fn begin(&mut self, tag: Option<u64>) -> bool {
         let Some(tag) = tag else { return true };
         match self.tag {
@@ -340,21 +340,21 @@ impl ChannelState {
                 if current - tag <= REORDER_WINDOW {
                     return false;
                 }
-                // El servidor reinició: lo guardado es de otra vida.
+                // The server restarted: what was kept belongs to another life.
                 self.values.clear();
             }
             _ => {}
         }
         self.tag = Some(tag);
         self.generation += 1;
-        // Lo que no vino en el cuadro anterior, que ya está completo, dejó de existir.
+        // What did not come in the previous frame, which is complete by now, no longer exists.
         let keep_from = self.generation - 1;
         self.values.retain(|_, e| e.generation >= keep_from);
         true
     }
 }
 
-/// Separa `/channel/3/stage/...` en `(3, "stage/...")`.
+/// Splits `/channel/3/stage/...` into `(3, "stage/...")`.
 fn split_channel(address: &str) -> Option<(u32, &str)> {
     let rest = address.strip_prefix("/channel/")?;
     let (number, path) = rest.split_once('/')?;
@@ -384,7 +384,7 @@ mod tests {
         OscValue::String(s.to_owned())
     }
 
-    /// Un cuadro como los que manda CasparCG 2.5.1 con un clip corriendo y otro esperando.
+    /// A frame like the ones CasparCG 2.5.1 sends with one clip running and another waiting.
     fn playing(tag: u64, position: f32, frames_left: i64) -> OscPacket {
         let p = "/channel/1/stage/layer/10";
         packet(
@@ -420,7 +420,7 @@ mod tests {
     }
 
     #[test]
-    fn arma_la_foto_de_un_canal() {
+    fn builds_the_snapshot_of_a_channel() {
         let mut state = OscState::new();
         assert_eq!(state.apply(&playing(100, 2.5, 187)), vec![1]);
         let channel = state.channel(1).unwrap();
@@ -457,10 +457,10 @@ mod tests {
     }
 
     #[test]
-    fn lo_que_deja_de_venir_se_retira_un_cuadro_despues() {
+    fn what_stops_coming_is_removed_one_frame_later() {
         let mut state = OscState::new();
         state.apply(&playing(100, 2.5, 187));
-        // El cuadro siguiente ya no trae la capa.
+        // The next frame no longer carries the layer.
         let empty = |tag| {
             packet(
                 tag,
@@ -471,7 +471,7 @@ mod tests {
             )
         };
         state.apply(&empty(102));
-        // Todavía no se sabe si el cuadro 102 terminó de llegar.
+        // It is not yet known whether frame 102 has finished arriving.
         assert_eq!(state.channel(1).unwrap().layers(), vec![10]);
         state.apply(&empty(104));
         assert!(state.channel(1).unwrap().layers().is_empty());
@@ -479,7 +479,7 @@ mod tests {
     }
 
     #[test]
-    fn un_estado_repartido_en_varios_paquetes_no_pierde_nada() {
+    fn a_state_split_across_packets_loses_nothing() {
         let mut state = OscState::new();
         let first = |tag| packet(tag, vec![msg("/channel/1/format", vec![text("720p2500")])]);
         let second = |tag| {
@@ -495,7 +495,7 @@ mod tests {
             state.apply(&first(tag));
             assert!(
                 tag == 10 || state.channel(1).unwrap().layer(20).exists(),
-                "se perdió la capa en {tag}"
+                "the layer was lost at {tag}"
             );
             state.apply(&second(tag));
             assert_eq!(state.channel(1).unwrap().format(), Some("720p2500"));
@@ -504,7 +504,7 @@ mod tests {
     }
 
     #[test]
-    fn los_valores_nuevos_se_ven_de_inmediato() {
+    fn new_values_are_visible_immediately() {
         let mut state = OscState::new();
         state.apply(&playing(100, 2.5, 187));
         state.apply(&playing(102, 2.54, 186));
@@ -514,11 +514,11 @@ mod tests {
     }
 
     #[test]
-    fn cada_canal_lleva_su_propia_cuenta() {
+    fn each_channel_keeps_its_own_count() {
         let mut state = OscState::new();
         state.apply(&playing(100, 2.5, 187));
         let other = |tag| packet(tag, vec![msg("/channel/2/format", vec![text("1080i5000")])]);
-        // Los contadores de los dos canales se intercalan; el canal 2 no borra al 1.
+        // The counters of the two channels interleave; channel 2 does not erase channel 1.
         for tag in [101, 103, 105, 107] {
             assert_eq!(state.apply(&other(tag)), vec![2]);
         }
@@ -528,7 +528,7 @@ mod tests {
     }
 
     #[test]
-    fn descarta_paquetes_atrasados() {
+    fn drops_late_packets() {
         let mut state = OscState::new();
         state.apply(&playing(100, 2.5, 187));
         assert!(state.apply(&playing(98, 2.42, 189)).is_empty());
@@ -540,7 +540,7 @@ mod tests {
     }
 
     #[test]
-    fn un_contador_que_vuelve_a_cero_es_un_servidor_reiniciado() {
+    fn a_counter_going_back_to_zero_is_a_restarted_server() {
         let mut state = OscState::new();
         state.apply(&playing(50_000, 2.5, 187));
         let fresh = packet(3, vec![msg("/channel/1/format", vec![text("1080p5000")])]);
@@ -551,7 +551,7 @@ mod tests {
     }
 
     #[test]
-    fn transicion_en_curso() {
+    fn transition_in_progress() {
         let p = "/channel/2/stage/layer/5/foreground";
         let mut state = OscState::new();
         state.apply(&packet(
@@ -589,8 +589,8 @@ mod tests {
     }
 
     #[test]
-    fn tramo_con_entrada_y_largo() {
-        // PLAY ... SEEK 50 LENGTH 100 a 25 cuadros: tramo de 2 s a 6 s en un archivo de 10 s.
+    fn section_with_in_point_and_length() {
+        // PLAY ... SEEK 50 LENGTH 100 at 25 frames: a section from 2 s to 6 s in a 10 s file.
         let p = "/channel/2/stage/layer/5/foreground";
         let mut state = OscState::new();
         state.apply(&packet(
@@ -611,7 +611,7 @@ mod tests {
     }
 
     #[test]
-    fn mensajes_sueltos_y_direcciones_ajenas() {
+    fn lone_messages_and_foreign_addresses() {
         let mut state = OscState::new();
         let loose = OscPacket {
             time_tag: None,
@@ -623,18 +623,21 @@ mod tests {
 
         let foreign = packet(
             1,
-            vec![msg("/otra/cosa", vec![OscValue::Int(1)]), msg("/channel/x/y", vec![])],
+            vec![
+                msg("/something/else", vec![OscValue::Int(1)]),
+                msg("/channel/x/y", vec![]),
+            ],
         );
         assert!(state.apply(&foreign).is_empty());
-        assert_eq!(state.other("/otra/cosa"), Some(&[OscValue::Int(1)][..]));
+        assert_eq!(state.other("/something/else"), Some(&[OscValue::Int(1)][..]));
 
         state.clear();
         assert!(state.channel(4).is_none());
-        assert!(state.other("/otra/cosa").is_none());
+        assert!(state.other("/something/else").is_none());
     }
 
     #[test]
-    fn varias_capas_ordenadas() {
+    fn several_layers_in_order() {
         let mut state = OscState::new();
         state.apply(&packet(
             1,

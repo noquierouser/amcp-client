@@ -1,41 +1,41 @@
-//! Errores de la biblioteca.
+//! Library errors.
 
 use std::fmt;
 
 use crate::protocol::{RawResponse, ResponseKind};
 
-/// Todo lo que puede salir mal al mandar un comando.
+/// Everything that can go wrong when sending a command.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {
-    /// No hay conexión con CasparCG. El comando no se mandó.
+    /// There is no connection to CasparCG. The command was not sent.
     ///
-    /// La biblioteca no guarda comandos para mandarlos al reconectar: un `PLAY`
-    /// atrasado puede salir al aire a destiempo. Quien llama decide si reintenta.
+    /// The library does not keep commands to send them after reconnecting: a late
+    /// `PLAY` could go to air at the wrong time. The caller decides whether to retry.
     NotConnected,
-    /// La conexión se perdió después de mandar el comando y antes de recibir la
-    /// respuesta. No se sabe si CasparCG alcanzó a ejecutarlo.
+    /// The connection was lost after sending the command and before receiving the
+    /// response. It is unknown whether CasparCG executed it.
     Disconnected,
-    /// CasparCG no respondió dentro del tiempo de espera. No se sabe si lo ejecutó.
+    /// CasparCG did not answer within the timeout. It is unknown whether it executed the command.
     Timeout,
-    /// El comando no se puede mandar tal como está, por ejemplo porque contiene
-    /// un salto de línea.
+    /// The command cannot be sent as it is, for example because it contains a
+    /// line break.
     InvalidCommand(String),
-    /// Falló la escritura en la conexión.
+    /// Writing to the connection failed.
     Io(String),
-    /// CasparCG respondió con un código de error (4xx o 5xx).
+    /// CasparCG answered with an error code (4xx or 5xx).
     Command(CommandError),
-    /// CasparCG respondió bien, pero los datos no se pudieron interpretar.
+    /// CasparCG answered successfully, but the data could not be parsed.
     Parse { message: String, response: RawResponse },
-    /// El cliente ya fue cerrado.
+    /// The client has already been closed.
     Closed,
 }
 
-/// Respuesta de error de CasparCG a un comando.
+/// An error response from CasparCG to a command.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommandError {
-    /// El texto del comando que se mandó, sin el prefijo `REQ`.
+    /// The text of the command that was sent, without the `REQ` prefix.
     pub command: String,
-    /// La respuesta completa.
+    /// The full response.
     pub response: RawResponse,
 }
 
@@ -48,13 +48,13 @@ impl CommandError {
         self.response.kind()
     }
 
-    /// `404`: el archivo no existe.
+    /// `404`: the file does not exist.
     pub fn is_not_found(&self) -> bool {
         self.response.code == 404
     }
 
-    /// `504`: la cola de comandos de CasparCG está llena y conviene esperar
-    /// antes de insistir.
+    /// `504`: the CasparCG command queue is full; wait before trying
+    /// again.
     pub fn is_queue_overflow(&self) -> bool {
         self.response.code == 504
     }
@@ -62,7 +62,7 @@ impl CommandError {
 
 impl fmt::Display for CommandError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "CasparCG respondió {} {}", self.response.code, self.response.text)?;
+        write!(f, "CasparCG answered {} {}", self.response.code, self.response.text)?;
         if let Some(message) = self.response.message() {
             write!(f, " ({message})")?;
         }
@@ -73,20 +73,20 @@ impl fmt::Display for CommandError {
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Error::NotConnected => f.write_str("no hay conexión con CasparCG"),
-            Error::Disconnected => f.write_str("la conexión se perdió antes de recibir la respuesta"),
-            Error::Timeout => f.write_str("CasparCG no respondió a tiempo"),
-            Error::InvalidCommand(why) => write!(f, "comando inválido: {why}"),
-            Error::Io(why) => write!(f, "error de red: {why}"),
+            Error::NotConnected => f.write_str("not connected to CasparCG"),
+            Error::Disconnected => f.write_str("the connection was lost before the response arrived"),
+            Error::Timeout => f.write_str("CasparCG did not answer in time"),
+            Error::InvalidCommand(why) => write!(f, "invalid command: {why}"),
+            Error::Io(why) => write!(f, "network error: {why}"),
             Error::Command(error) => error.fmt(f),
             Error::Parse { message, response } => {
                 write!(
                     f,
-                    "no se pudo interpretar la respuesta {} {}: {message}",
+                    "could not parse the response {} {}: {message}",
                     response.code, response.text
                 )
             }
-            Error::Closed => f.write_str("el cliente está cerrado"),
+            Error::Closed => f.write_str("the client is closed"),
         }
     }
 }
@@ -94,7 +94,7 @@ impl fmt::Display for Error {
 impl std::error::Error for Error {}
 
 impl Error {
-    /// Devuelve el error de comando, si lo es.
+    /// Returns the command error, if this is one.
     pub fn as_command(&self) -> Option<&CommandError> {
         match self {
             Error::Command(error) => Some(error),
@@ -102,7 +102,7 @@ impl Error {
         }
     }
 
-    /// Código de respuesta de CasparCG, si el error viene de una respuesta.
+    /// The CasparCG response code, if the error comes from a response.
     pub fn code(&self) -> Option<u16> {
         self.as_command().map(CommandError::code)
     }

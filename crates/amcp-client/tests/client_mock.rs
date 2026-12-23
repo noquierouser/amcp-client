@@ -1,7 +1,7 @@
-//! Pruebas del cliente contra el servidor AMCP simulado.
+//! Client tests against the simulated AMCP server.
 //!
-//! Cubren la base de conexión: emparejar respuestas, tiempos de espera,
-//! reconexión y vigilancia por `PING`. Usan tiempos cortos y reloj real.
+//! They cover the connection base: matching responses, timeouts,
+//! reconnection and the `PING` watchdog. They use short times and the real clock.
 
 use std::time::{Duration, Instant};
 
@@ -28,14 +28,14 @@ fn options(port: u16) -> Options {
 
 async fn connected(server: &MockServer) -> Client {
     let client = Client::new(options(server.port()));
-    client.wait_connected(WAIT).await.expect("no conectó");
+    client.wait_connected(WAIT).await.expect("did not connect");
     client
 }
 
 async fn wait_for(what: &str, mut condition: impl FnMut() -> bool) {
     let start = Instant::now();
     while !condition() {
-        assert!(start.elapsed() < WAIT, "no ocurrió a tiempo: {what}");
+        assert!(start.elapsed() < WAIT, "did not happen in time: {what}");
         tokio::time::sleep(5 * MS).await;
     }
 }
@@ -43,7 +43,7 @@ async fn wait_for(what: &str, mut condition: impl FnMut() -> bool) {
 async fn next_event(events: &mut broadcast::Receiver<Event>, what: &str, wanted: impl Fn(&Event) -> bool) -> Event {
     let search = async {
         loop {
-            let event = events.recv().await.expect("se cerró el canal de avisos");
+            let event = events.recv().await.expect("the event channel was closed");
             if wanted(&event) {
                 return event;
             }
@@ -51,16 +51,16 @@ async fn next_event(events: &mut broadcast::Receiver<Event>, what: &str, wanted:
     };
     tokio::time::timeout(WAIT, search)
         .await
-        .unwrap_or_else(|_| panic!("no llegó el aviso: {what}"))
+        .unwrap_or_else(|_| panic!("the event did not arrive: {what}"))
 }
 
-/// Los comandos que recibió el servidor, sin los `VERSION` del saludo.
+/// The commands the server received, without the handshake `VERSION`s.
 fn commands(server: &MockServer) -> Vec<String> {
     server.received().into_iter().filter(|c| c != "VERSION").collect()
 }
 
 #[tokio::test]
-async fn conecta_y_detecta_la_version() {
+async fn connects_and_detects_the_version() {
     let server = MockServer::start().await;
     let client = Client::new(options(server.port()));
     let mut events = client.events();
@@ -79,7 +79,7 @@ async fn conecta_y_detecta_la_version() {
 }
 
 #[tokio::test]
-async fn sin_conexion_automatica_espera_a_connect() {
+async fn without_auto_connect_it_waits_for_connect() {
     let server = MockServer::start().await;
     let client = Client::new(Options {
         auto_connect: false,
@@ -95,25 +95,25 @@ async fn sin_conexion_automatica_espera_a_connect() {
 }
 
 #[tokio::test]
-async fn manda_el_comando_y_recibe_la_respuesta() {
+async fn sends_the_command_and_gets_the_response() {
     let server = MockServer::start().await;
     let client = connected(&server).await;
 
     client.execute(Play::new(1, 10).clip("AMB")).await.unwrap();
     client
-        .execute(Loadbg::new(1, 10, "con espacio").auto(true))
+        .execute(Loadbg::new(1, 10, "with space").auto(true))
         .await
         .unwrap();
     client.execute(Stop::new(1, 10)).await.unwrap();
 
     assert_eq!(
         commands(&server),
-        vec![r#"PLAY 1-10 "AMB""#, r#"LOADBG 1-10 "con espacio" AUTO"#, "STOP 1-10"]
+        vec![r#"PLAY 1-10 "AMB""#, r#"LOADBG 1-10 "with space" AUTO"#, "STOP 1-10"]
     );
 }
 
 #[tokio::test]
-async fn entrega_datos_con_tipo() {
+async fn returns_typed_data() {
     let server = MockServer::start().await;
     server.on("CALL", Reply::data("201 CALL OK", "50"));
     server.on(
@@ -155,14 +155,14 @@ async fn entrega_datos_con_tipo() {
 }
 
 #[tokio::test]
-async fn un_codigo_de_error_es_un_error() {
+async fn an_error_code_is_an_error() {
     let server = MockServer::start().await;
     server.on("PLAY", Reply::status("404 PLAY FAILED"));
     server.on("STOP", Reply::status("504 QUEUE OVERFLOW"));
     let client = connected(&server).await;
 
     let error = client.execute(Play::new(1, 10).clip("NOPE")).await.unwrap_err();
-    let command = error.as_command().expect("debía ser un error de comando");
+    let command = error.as_command().expect("should be a command error");
     assert_eq!(command.code(), 404);
     assert!(command.is_not_found());
     assert_eq!(command.command, r#"PLAY 1-10 "NOPE""#);
@@ -171,19 +171,19 @@ async fn un_codigo_de_error_es_un_error() {
     let error = client.execute(Stop::new(1, 10)).await.unwrap_err();
     assert!(error.as_command().unwrap().is_queue_overflow());
 
-    // Un comando que CasparCG no entiende: 400 con el comando repetido como dato.
+    // A command CasparCG does not understand: 400 with the command echoed as data.
     let error = client.execute(Custom::new("FOO BAR")).await.unwrap_err();
     let command = error.as_command().unwrap();
     assert_eq!(command.code(), 400);
     assert_eq!(command.response.data.len(), 1);
     assert!(command.response.data[0].ends_with("FOO BAR"));
 
-    // La conexión sigue sirviendo después de los errores.
+    // The connection keeps working after the errors.
     client.execute(Loadbg::new(1, 10, "AMB")).await.unwrap();
 }
 
 #[tokio::test]
-async fn datos_que_no_se_entienden_son_un_error_de_lectura() {
+async fn data_that_cannot_be_understood_is_a_parse_error() {
     let server = MockServer::start().await;
     server.on("INFO 1", Reply::data("201 INFO OK", "esto no es xml"));
     let client = connected(&server).await;
@@ -194,7 +194,7 @@ async fn datos_que_no_se_entienden_son_un_error_de_lectura() {
 }
 
 #[tokio::test]
-async fn empareja_respuestas_que_llegan_en_otro_orden() {
+async fn matches_responses_that_arrive_out_of_order() {
     let server = MockServer::start().await;
     server.on("CALL 1-10 A", Reply::data("201 CALL OK", "primera").after(120 * MS));
     server.on("CALL 1-10 B", Reply::data("201 CALL OK", "segunda").after(60 * MS));
@@ -212,7 +212,7 @@ async fn empareja_respuestas_que_llegan_en_otro_orden() {
 }
 
 #[tokio::test]
-async fn muchos_comandos_a_la_vez_desde_varios_clones() {
+async fn many_commands_at_once_from_several_clones() {
     let server = MockServer::start().await;
     let client = connected(&server).await;
 
@@ -220,7 +220,10 @@ async fn muchos_comandos_a_la_vez_desde_varios_clones() {
     for n in 0..200u32 {
         let client = client.clone();
         tasks.push(tokio::spawn(async move {
-            let raw = client.execute(Custom::new(format!("CALL 1-10 ECO {n}"))).await.unwrap();
+            let raw = client
+                .execute(Custom::new(format!("CALL 1-10 ECHO {n}")))
+                .await
+                .unwrap();
             assert_eq!(raw.text, "CALL OK");
         }));
     }
@@ -231,24 +234,24 @@ async fn muchos_comandos_a_la_vez_desde_varios_clones() {
 }
 
 #[tokio::test]
-async fn lee_respuestas_fragmentadas() {
+async fn reads_fragmented_responses() {
     let server = MockServer::start().await;
     let lines: Vec<String> = (0..5)
-        .map(|n| format!(r#""CARPETA/CLIP ÑANDÚ {n}"  MOVIE  {n} 20230609070542 250 1/25"#))
+        .map(|n| format!(r#""FOLDER/CLIP ÑANDÚ {n}"  MOVIE  {n} 20230609070542 250 1/25"#))
         .collect();
     server.on("CLS", Reply::list("200 CLS OK", &lines));
     let client = connected(&server).await;
-    // Trozos de 3 bytes: cortan líneas, fines de línea y caracteres de varios bytes.
+    // 3-byte chunks: they cut lines, line endings and multi-byte characters.
     server.set_chunk_size(3);
 
     let clips = client.execute(Cls::new()).await.unwrap();
     assert_eq!(clips.len(), 5);
-    assert_eq!(clips[4].clip, "CARPETA/CLIP ÑANDÚ 4");
+    assert_eq!(clips[4].clip, "FOLDER/CLIP ÑANDÚ 4");
     client.execute(Play::new(1, 10).clip("AMB")).await.unwrap();
 }
 
 #[tokio::test]
-async fn sin_respuesta_se_agota_el_tiempo_y_la_tardia_se_avisa() {
+async fn with_no_response_it_times_out_and_the_late_one_is_reported() {
     let server = MockServer::start().await;
     server.on("PLAY", Reply::status("202 PLAY OK").after(450 * MS));
     let client = connected(&server).await;
@@ -260,30 +263,27 @@ async fn sin_respuesta_se_agota_el_tiempo_y_la_tardia_se_avisa() {
         Err(Error::Timeout)
     );
     let waited = start.elapsed();
-    assert!(waited >= 280 * MS && waited < 440 * MS, "esperó {waited:?}");
+    assert!(waited >= 280 * MS && waited < 440 * MS, "waited {waited:?}");
 
-    // La respuesta llega igual, tarde, y no se le entrega a nadie.
-    let event = next_event(&mut events, "respuesta sin dueño", |e| {
-        matches!(e, Event::Unmatched(_))
-    })
-    .await;
+    // The response still arrives, late, and is handed to nobody.
+    let event = next_event(&mut events, "unmatched response", |e| matches!(e, Event::Unmatched(_))).await;
     let Event::Unmatched(response) = event else {
         unreachable!()
     };
     assert_eq!(response.text, "PLAY OK");
 
-    // Un tiempo agotado no bota la conexión.
+    // A timeout does not drop the connection.
     assert!(client.is_connected());
     client.execute(Stop::new(1, 10)).await.unwrap();
 }
 
 #[tokio::test]
-async fn sin_servidor_los_comandos_fallan_de_inmediato() {
+async fn without_a_server_commands_fail_immediately() {
     let port = MockServer::start().await.stop().await;
     let client = Client::new(options(port));
     let mut events = client.events();
 
-    next_event(&mut events, "fallo de conexión", |e| {
+    next_event(&mut events, "connection failure", |e| {
         matches!(e, Event::ConnectFailed(_))
     })
     .await;
@@ -299,7 +299,7 @@ async fn sin_servidor_los_comandos_fallan_de_inmediato() {
 }
 
 #[tokio::test]
-async fn un_comando_con_salto_de_linea_no_se_manda() {
+async fn a_command_with_a_line_break_is_not_sent() {
     let server = MockServer::start().await;
     let client = connected(&server).await;
     assert!(matches!(
@@ -310,20 +310,20 @@ async fn un_comando_con_salto_de_linea_no_se_manda() {
         client.execute(Custom::new("  ")).await,
         Err(Error::InvalidCommand(_))
     ));
-    // Dentro de un texto entre comillas, el salto se escapa y el comando sí sale en una línea.
-    client.execute(Play::new(1, 10).clip("dos\nlíneas")).await.unwrap();
-    assert_eq!(commands(&server), vec![r#"PLAY 1-10 "dos\nlíneas""#]);
+    // Inside a quoted text, the break is escaped and the command does go out on one line.
+    client.execute(Play::new(1, 10).clip("two\nlines")).await.unwrap();
+    assert_eq!(commands(&server), vec![r#"PLAY 1-10 "two\nlines""#]);
 }
 
 #[tokio::test]
-async fn si_se_corta_la_conexion_lo_pendiente_falla_y_reconecta() {
+async fn if_the_connection_drops_pending_commands_fail_and_it_reconnects() {
     let server = MockServer::start().await;
     server.on("PLAY", Reply::none());
     let client = connected(&server).await;
     let mut events = client.events();
 
     let pending = client.send(Play::new(1, 10).clip("AMB")).await.unwrap();
-    wait_for("llega el PLAY", || commands(&server).len() == 1).await;
+    wait_for("the PLAY arrives", || commands(&server).len() == 1).await;
     server.disconnect_clients();
 
     assert_eq!(pending.response().await.unwrap_err(), Error::Disconnected);
@@ -334,21 +334,21 @@ async fn si_se_corta_la_conexion_lo_pendiente_falla_y_reconecta() {
     next_event(&mut events, "reconectado", |e| matches!(e, Event::Connected(_))).await;
     assert_eq!(server.total_connections(), 2);
 
-    // Al reconectar no se repite ningún comando anterior.
+    // On reconnecting no earlier command is repeated.
     assert_eq!(commands(&server), vec![r#"PLAY 1-10 "AMB""#]);
     client.execute(Stop::new(1, 10)).await.unwrap();
 }
 
 #[tokio::test]
-async fn corte_en_medio_de_una_respuesta_no_contamina_la_siguiente() {
+async fn a_drop_in_the_middle_of_a_response_does_not_taint_the_next() {
     let server = MockServer::start().await;
     server.on("CLS", Reply::none());
     let client = connected(&server).await;
     let mut events = client.events();
 
     let pending = client.send(Cls::new()).await.unwrap();
-    wait_for("llega el CLS", || commands(&server).len() == 1).await;
-    // Media respuesta de lista, sin su final, y se corta.
+    wait_for("the CLS arrives", || commands(&server).len() == 1).await;
+    // Half a list response, without its end, and then the drop.
     server.push("RES ffff 200 CLS OK\r\n\"A\"  MOVIE  1 20230609070542 75 1/25\r\n\"B");
     tokio::time::sleep(30 * MS).await;
     server.disconnect_clients();
@@ -364,17 +364,14 @@ async fn corte_en_medio_de_una_respuesta_no_contamina_la_siguiente() {
 }
 
 #[tokio::test]
-async fn reconecta_cuando_el_servidor_vuelve() {
+async fn reconnects_when_the_server_comes_back() {
     let server = MockServer::start().await;
     let client = connected(&server).await;
     let mut events = client.events();
 
     let port = server.stop().await;
     next_event(&mut events, "desconectado", |e| matches!(e, Event::Disconnected(_))).await;
-    next_event(&mut events, "fallo al reintentar", |e| {
-        matches!(e, Event::ConnectFailed(_))
-    })
-    .await;
+    next_event(&mut events, "retry failure", |e| matches!(e, Event::ConnectFailed(_))).await;
     assert_eq!(client.execute(Play::new(1, 10)).await, Err(Error::NotConnected));
     assert_eq!(client.state(), ConnectionState::Connecting);
 
@@ -385,32 +382,26 @@ async fn reconecta_cuando_el_servidor_vuelve() {
 }
 
 #[tokio::test]
-async fn si_deja_de_responder_ping_se_da_por_caida_y_reconecta() {
+async fn if_ping_goes_unanswered_it_is_considered_down_and_reconnects() {
     let server = MockServer::start().await;
     let client = connected(&server).await;
     let mut events = client.events();
 
-    // El servidor queda colgado: la conexión sigue abierta, pero no responde PING.
+    // The server hangs: the connection stays open, but it does not answer PING.
     server.set_answer_ping(false);
     let start = Instant::now();
     assert_eq!(
-        next_event(&mut events, "caída por PING", |e| matches!(e, Event::Disconnected(_))).await,
+        next_event(&mut events, "PING timeout", |e| matches!(e, Event::Disconnected(_))).await,
         Event::Disconnected(DisconnectReason::PingTimeout)
     );
     let detected = start.elapsed();
-    // Intervalo de 100 ms: se detecta entre 2 y 3 intervalos después de dejar de responder.
-    assert!(
-        detected >= 190 * MS && detected < 450 * MS,
-        "se detectó en {detected:?}"
-    );
+    // 100 ms interval: detected between 2 and 3 intervals after it stops answering.
+    assert!(detected >= 190 * MS && detected < 450 * MS, "detected in {detected:?}");
     assert!(!client.is_connected());
     assert_eq!(client.execute(Play::new(1, 10)).await, Err(Error::NotConnected));
 
-    // Mientras no responda PING, los reintentos no se dan por buenos.
-    next_event(&mut events, "reintento fallido", |e| {
-        matches!(e, Event::ConnectFailed(_))
-    })
-    .await;
+    // While PING goes unanswered, retries are not accepted as good.
+    next_event(&mut events, "failed retry", |e| matches!(e, Event::ConnectFailed(_))).await;
     assert!(!client.is_connected());
 
     server.set_answer_ping(true);
@@ -419,18 +410,18 @@ async fn si_deja_de_responder_ping_se_da_por_caida_y_reconecta() {
 }
 
 #[tokio::test]
-async fn la_conexion_ociosa_se_mantiene_con_ping() {
+async fn the_idle_connection_is_kept_alive_with_ping() {
     let server = MockServer::start().await;
     let client = connected(&server).await;
     let mut events = client.events();
     tokio::time::sleep(600 * MS).await;
     assert!(client.is_connected());
     assert_eq!(server.total_connections(), 1);
-    assert!(events.try_recv().is_err(), "no debía haber avisos");
+    assert!(events.try_recv().is_err(), "there should be no events");
 }
 
 #[tokio::test]
-async fn sin_vigilancia_conecta_sin_mandar_ping() {
+async fn without_the_watchdog_it_connects_without_sending_ping() {
     let server = MockServer::start().await;
     server.set_answer_ping(false);
     let client = Client::new(Options {
@@ -444,7 +435,7 @@ async fn sin_vigilancia_conecta_sin_mandar_ping() {
 }
 
 #[tokio::test]
-async fn ping_mide_la_respuesta() {
+async fn ping_measures_the_response() {
     let server = MockServer::start().await;
     let client = connected(&server).await;
     let elapsed = client.ping().await.unwrap();
@@ -460,7 +451,7 @@ async fn ping_mide_la_respuesta() {
 }
 
 #[tokio::test]
-async fn disconnect_cierra_y_no_reintenta() {
+async fn disconnect_closes_and_does_not_retry() {
     let server = MockServer::start().await;
     server.on("PLAY", Reply::none());
     let client = connected(&server).await;
@@ -473,11 +464,11 @@ async fn disconnect_cierra_y_no_reintenta() {
         next_event(&mut events, "desconectado", |e| matches!(e, Event::Disconnected(_))).await,
         Event::Disconnected(DisconnectReason::Requested)
     );
-    wait_for("el servidor ve el cierre", || server.connection_count() == 0).await;
+    wait_for("the server sees the close", || server.connection_count() == 0).await;
 
     tokio::time::sleep(250 * MS).await;
     assert_eq!(client.state(), ConnectionState::Disconnected);
-    assert_eq!(server.total_connections(), 1, "no debía reintentar");
+    assert_eq!(server.total_connections(), 1, "it should not retry");
     assert_eq!(client.execute(Stop::new(1, 10)).await, Err(Error::NotConnected));
 
     client.connect();
@@ -486,39 +477,39 @@ async fn disconnect_cierra_y_no_reintenta() {
 }
 
 #[tokio::test]
-async fn connect_to_cambia_de_servidor() {
+async fn connect_to_switches_servers() {
     let first = MockServer::start().await;
     let second = MockServer::start().await;
     second.set_version("2.3.0 N/A Stable");
     let client = connected(&first).await;
 
     client.connect_to("127.0.0.1", second.port());
-    wait_for("conecta al segundo", || {
+    wait_for("connects to the second", || {
         client
             .server_version()
             .is_some_and(|v| v.full_version == "2.3.0 N/A Stable")
     })
     .await;
-    wait_for("suelta el primero", || first.connection_count() == 0).await;
+    wait_for("drops the first", || first.connection_count() == 0).await;
     client.execute(Play::new(1, 10).clip("AMB")).await.unwrap();
     assert!(commands(&first).is_empty());
     assert_eq!(commands(&second).len(), 1);
 }
 
 #[tokio::test]
-async fn soltar_el_cliente_cierra_la_conexion() {
+async fn dropping_the_client_closes_the_connection() {
     let server = MockServer::start().await;
     let client = connected(&server).await;
     let clone = client.clone();
     drop(client);
     tokio::time::sleep(50 * MS).await;
-    assert_eq!(server.connection_count(), 1, "queda un clon vivo");
+    assert_eq!(server.connection_count(), 1, "one clone is still alive");
     drop(clone);
-    wait_for("se cierra la conexión", || server.connection_count() == 0).await;
+    wait_for("the connection closes", || server.connection_count() == 0).await;
 }
 
 #[tokio::test]
-async fn con_casparcg_2_1_arma_los_comandos_a_la_antigua() {
+async fn with_casparcg_2_1_it_builds_commands_the_old_way() {
     let server = MockServer::start().await;
     server.set_version("2.1.0.f207a33 STABLE");
     let client = connected(&server).await;
@@ -532,7 +523,7 @@ async fn con_casparcg_2_1_arma_los_comandos_a_la_antigua() {
 }
 
 #[tokio::test]
-async fn la_version_se_puede_forzar() {
+async fn the_version_can_be_forced() {
     let server = MockServer::start().await;
     let client = Client::new(Options {
         version: Some(Version::V21),
@@ -551,7 +542,7 @@ async fn la_version_se_puede_forzar() {
 }
 
 #[tokio::test]
-async fn version_no_soportada_conecta_con_la_familia_por_defecto_y_avisa() {
+async fn unsupported_version_connects_with_the_default_family_and_warns() {
     let server = MockServer::start().await;
     server.set_version("2.0.7.e9fc25a Stable");
     let client = Client::new(options(server.port()));
@@ -562,7 +553,7 @@ async fn version_no_soportada_conecta_con_la_familia_por_defecto_y_avisa() {
 }
 
 #[tokio::test]
-async fn si_no_responde_version_conecta_igual_y_avisa() {
+async fn if_version_goes_unanswered_it_connects_anyway_and_warns() {
     let server = MockServer::start().await;
     server.on("VERSION", Reply::none());
     let client = Client::new(options(server.port()));
@@ -577,23 +568,16 @@ async fn si_no_responde_version_conecta_igual_y_avisa() {
 }
 
 #[tokio::test]
-async fn una_linea_desconocida_se_avisa_y_no_rompe_nada() {
+async fn an_unknown_line_is_reported_and_breaks_nothing() {
     let server = MockServer::start().await;
     let client = connected(&server).await;
     let mut events = client.events();
-    server.push("esto no es AMCP\r\n202 PLAY OK\r\n");
+    server.push("this is not AMCP\r\n202 PLAY OK\r\n");
     assert_eq!(
-        next_event(&mut events, "línea desconocida", |e| matches!(
-            e,
-            Event::Unrecognized(_)
-        ))
-        .await,
-        Event::Unrecognized("esto no es AMCP".into())
+        next_event(&mut events, "unknown line", |e| matches!(e, Event::Unrecognized(_))).await,
+        Event::Unrecognized("this is not AMCP".into())
     );
-    // Una respuesta sin identificador tampoco tiene dueño.
-    next_event(&mut events, "respuesta sin dueño", |e| {
-        matches!(e, Event::Unmatched(_))
-    })
-    .await;
+    // A response without an identifier has no owner either.
+    next_event(&mut events, "unmatched response", |e| matches!(e, Event::Unmatched(_))).await;
     client.execute(Play::new(1, 10).clip("AMB")).await.unwrap();
 }

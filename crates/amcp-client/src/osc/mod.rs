@@ -1,8 +1,8 @@
-//! Recepción del estado que CasparCG publica por OSC.
+//! Receiving the state CasparCG publishes over OSC.
 //!
-//! - [`decode`]: lee un paquete OSC, sin red.
-//! - [`OscReceiver`]: escucha en un puerto UDP y entrega los paquetes.
-//! - [`OscState`]: junta los paquetes y mantiene la última foto de cada canal.
+//! - [`decode`]: reads an OSC packet, with no network.
+//! - [`OscReceiver`]: listens on a UDP port and returns the packets.
+//! - [`OscState`]: gathers the packets and keeps the latest snapshot of each channel.
 
 mod codec;
 mod receiver;

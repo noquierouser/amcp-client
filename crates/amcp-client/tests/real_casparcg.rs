@@ -1,15 +1,15 @@
-//! Pruebas contra un CasparCG real.
+//! Tests against a real CasparCG.
 //!
-//! No corren con `cargo test`: están marcadas `#[ignore]` porque necesitan un
-//! servidor. Para correrlas, levantar el de pruebas y pedirlas por nombre:
+//! They do not run with `cargo test`: they are marked `#[ignore]` because they need a
+//! server. To run them, start the test server and ask for them by name:
 //!
 //! ```text
 //! tools/casparcg-test/casparcg-test.sh start
 //! AMCP_TEST_HOST=127.0.0.1 AMCP_TEST_PORT=5251 cargo test --test real_casparcg -- --ignored
 //! ```
 //!
-//! NUNCA apuntarlas al CasparCG que emite: reproducen, detienen y limpian los
-//! canales 1 y 2. Esperan los medios que genera `casparcg-test.sh`.
+//! NEVER point them at the CasparCG that is on air: they play, stop and clear
+//! channels 1 and 2. They expect the media `casparcg-test.sh` generates.
 
 use std::future::Future;
 use std::time::{Duration, Instant};
@@ -24,11 +24,11 @@ const CLIP_10S: &str = "AMCP_TEST_10S";
 const CLIP_3S: &str = "AMCP TEST 3S";
 const STILL: &str = "AMCP_TEST_STILL";
 
-/// Las pruebas comparten un servidor, así que corren de a una.
+/// The tests share one server, so they run one at a time.
 static SERVER: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 async fn connect() -> Client {
-    let host = std::env::var("AMCP_TEST_HOST").expect("falta AMCP_TEST_HOST: estas pruebas necesitan un CasparCG real");
+    let host = std::env::var("AMCP_TEST_HOST").expect("AMCP_TEST_HOST is missing: these tests need a real CasparCG");
     let port = std::env::var("AMCP_TEST_PORT")
         .ok()
         .and_then(|p| p.parse().ok())
@@ -40,14 +40,14 @@ async fn connect() -> Client {
     client
         .wait_connected(Duration::from_secs(10))
         .await
-        .expect("no se pudo conectar al CasparCG de pruebas");
+        .expect("could not connect to the test CasparCG");
     client.execute(Clear::channel(1)).await.unwrap();
     client.execute(Clear::channel(2)).await.unwrap();
     client
 }
 
-/// Repite una consulta hasta que cumpla la condición, porque CasparCG tarda
-/// algunos cuadros en reflejar un comando en `INFO`.
+/// Repeats a query until it meets the condition, because CasparCG takes
+/// a few frames to reflect a command in `INFO`.
 async fn eventually<T, F, Fut>(what: &str, mut query: F, ok: impl Fn(&T) -> bool) -> T
 where
     F: FnMut() -> Fut,
@@ -59,7 +59,10 @@ where
         if ok(&value) {
             return value;
         }
-        assert!(start.elapsed() < Duration::from_secs(8), "no ocurrió a tiempo: {what}");
+        assert!(
+            start.elapsed() < Duration::from_secs(8),
+            "did not happen in time: {what}"
+        );
         tokio::time::sleep(Duration::from_millis(80)).await;
     }
 }
@@ -83,16 +86,16 @@ fn position(producer: &ProducerInfo) -> f64 {
 }
 
 #[tokio::test]
-#[ignore = "necesita un CasparCG real"]
-async fn conecta_y_reconoce_la_version() {
+#[ignore = "needs a real CasparCG"]
+async fn connects_and_recognises_the_version() {
     let _guard = SERVER.lock().await;
     let client = connect().await;
     let info = client.server_version().unwrap();
-    assert!(info.detected, "versión no reconocida: {}", info.full_version);
+    assert!(info.detected, "version not recognised: {}", info.full_version);
     assert_eq!(info.version, Version::V23);
     assert!(
         info.full_version.starts_with("2.5."),
-        "estas pruebas son para 2.5 y respondió {}",
+        "these tests are for 2.5 and it answered {}",
         info.full_version
     );
     assert_eq!(client.execute(GetVersion).await.unwrap(), info);
@@ -101,8 +104,8 @@ async fn conecta_y_reconoce_la_version() {
 }
 
 #[tokio::test]
-#[ignore = "necesita un CasparCG real"]
-async fn info_lista_los_canales() {
+#[ignore = "needs a real CasparCG"]
+async fn info_lists_the_channels() {
     let _guard = SERVER.lock().await;
     let client = connect().await;
     let channels = client.execute(Info).await.unwrap();
@@ -119,8 +122,8 @@ async fn info_lista_los_canales() {
 }
 
 #[tokio::test]
-#[ignore = "necesita un CasparCG real"]
-async fn cls_y_cinf_informan_los_medios() {
+#[ignore = "needs a real CasparCG"]
+async fn cls_and_cinf_report_the_media() {
     let _guard = SERVER.lock().await;
     let client = connect().await;
 
@@ -129,7 +132,7 @@ async fn cls_y_cinf_informan_los_medios() {
         clips
             .iter()
             .find(|c| c.clip == name)
-            .unwrap_or_else(|| panic!("falta {name} en {clips:?}"))
+            .unwrap_or_else(|| panic!("{name} is missing from {clips:?}"))
     };
     let long = find(CLIP_10S);
     assert_eq!(
@@ -143,23 +146,28 @@ async fn cls_y_cinf_informan_los_medios() {
     let still = find(STILL);
     assert_eq!((still.kind, still.frames, still.time_base), (ClipType::Still, 0, None));
 
-    // Un nombre con espacios va entre comillas.
+    // A name with spaces goes in quotes.
     let info = client.execute(Cinf::new(CLIP_3S)).await.unwrap();
     assert_eq!(&info, short);
 
-    // Un medio que no existe responde 501 con CasparCG 2.5.1 y el escáner 1.4.0.
+    // A missing file answers 501 with CasparCG 2.5.1 and scanner 1.4.0.
     let error = client.execute(Cinf::new("NO_EXISTE")).await.unwrap_err();
     assert_eq!(error.code(), Some(501), "{error}");
 }
 
 #[tokio::test]
-#[ignore = "necesita un CasparCG real"]
+#[ignore = "needs a real CasparCG"]
 async fn play_pause_resume_stop() {
     let _guard = SERVER.lock().await;
     let client = connect().await;
 
     client.execute(Play::new(1, 10).clip(CLIP_10S)).await.unwrap();
-    let fg = eventually("el clip avanza", || foreground(&client, 1, 10), |fg| position(fg) > 0.2).await;
+    let fg = eventually(
+        "the clip advances",
+        || foreground(&client, 1, 10),
+        |fg| position(fg) > 0.2,
+    )
+    .await;
     assert_eq!(fg.producer(), Some("ffmpeg"));
     assert_eq!(fg.file_name(), Some(CLIP_10S));
     assert_eq!(fg.file_time().map(|(_, total)| total), Some(10.0));
@@ -168,7 +176,7 @@ async fn play_pause_resume_stop() {
 
     client.execute(Pause::new(1, 10)).await.unwrap();
     let paused = eventually(
-        "queda en pausa",
+        "it is paused",
         || foreground(&client, 1, 10),
         |fg| fg.is_paused() == Some(true),
     )
@@ -177,12 +185,12 @@ async fn play_pause_resume_stop() {
     let still_paused = foreground(&client, 1, 10).await;
     assert!(
         (position(&still_paused) - position(&paused)).abs() < 0.1,
-        "en pausa no debe avanzar"
+        "it must not advance while paused"
     );
 
     client.execute(Resume::new(1, 10)).await.unwrap();
     let resumed = eventually(
-        "vuelve a avanzar",
+        "it advances again",
         || foreground(&client, 1, 10),
         |fg| position(fg) > position(&paused) + 0.2,
     )
@@ -191,7 +199,7 @@ async fn play_pause_resume_stop() {
 
     client.execute(Stop::new(1, 10)).await.unwrap();
     eventually(
-        "la capa queda vacía",
+        "the layer is left empty",
         || foreground(&client, 1, 10),
         ProducerInfo::is_empty,
     )
@@ -199,37 +207,37 @@ async fn play_pause_resume_stop() {
 }
 
 #[tokio::test]
-#[ignore = "necesita un CasparCG real"]
-async fn play_con_seek_loop_y_nombre_con_espacios() {
+#[ignore = "needs a real CasparCG"]
+async fn play_with_seek_loop_and_a_name_with_spaces() {
     let _guard = SERVER.lock().await;
     let client = connect().await;
 
-    // SEEK 150 en un clip de 25 cuadros por segundo: parte en el segundo 6.
+    // SEEK 150 on a clip at 25 frames per second: it starts at second 6.
     client
         .execute(Play::new(1, 10).clip(CLIP_10S).seek(150).looping(true))
         .await
         .unwrap();
     let fg = eventually(
-        "parte adelantado",
+        "it starts ahead",
         || foreground(&client, 1, 10),
         |fg| position(fg) > 0.0,
     )
     .await;
-    assert!((6.0..9.0).contains(&position(&fg)), "posición {}", position(&fg));
+    assert!((6.0..9.0).contains(&position(&fg)), "position {}", position(&fg));
     assert_eq!(fg.is_looping(), Some(true));
 
     client.execute(Play::new(1, 10).clip(CLIP_3S)).await.unwrap();
     eventually(
-        "cambia al clip con espacios",
+        "it switches to the clip with spaces",
         || foreground(&client, 1, 10),
         |fg| fg.file_name() == Some(CLIP_3S),
     )
     .await;
 
-    // CALL sobre el clip al aire: SEEK devuelve el cuadro pedido.
+    // CALL on the clip on air: SEEK returns the requested frame.
     client.execute(Play::new(1, 10).clip(CLIP_10S)).await.unwrap();
     eventually(
-        "clip largo al aire",
+        "long clip on air",
         || foreground(&client, 1, 10),
         |fg| fg.file_name() == Some(CLIP_10S),
     )
@@ -239,7 +247,7 @@ async fn play_con_seek_loop_y_nombre_con_espacios() {
         Some("200".to_owned())
     );
     eventually(
-        "salta al segundo 8",
+        "it jumps to second 8",
         || foreground(&client, 1, 10),
         |fg| position(fg) >= 8.0,
     )
@@ -247,27 +255,27 @@ async fn play_con_seek_loop_y_nombre_con_espacios() {
 }
 
 #[tokio::test]
-#[ignore = "necesita un CasparCG real"]
-async fn loadbg_deja_en_espera_y_play_lo_pasa_al_aire() {
+#[ignore = "needs a real CasparCG"]
+async fn loadbg_leaves_it_waiting_and_play_takes_it_to_air() {
     let _guard = SERVER.lock().await;
     let client = connect().await;
 
     client.execute(Play::new(1, 10).clip(CLIP_10S)).await.unwrap();
     client.execute(Loadbg::new(1, 10, CLIP_3S)).await.unwrap();
-    let bg = eventually("queda en espera", || background(&client, 1, 10), |bg| !bg.is_empty()).await;
+    let bg = eventually("it is waiting", || background(&client, 1, 10), |bg| !bg.is_empty()).await;
     assert_eq!(bg.file_name(), Some(CLIP_3S));
     assert_eq!(foreground(&client, 1, 10).await.file_name(), Some(CLIP_10S));
 
-    // PLAY sin clip pasa al aire lo que estaba en espera.
+    // PLAY with no clip takes to air what was waiting.
     client.execute(Play::new(1, 10)).await.unwrap();
     eventually(
-        "pasa al aire",
+        "it goes to air",
         || foreground(&client, 1, 10),
         |fg| fg.file_name() == Some(CLIP_3S),
     )
     .await;
     eventually(
-        "la espera queda vacía",
+        "the background is left empty",
         || background(&client, 1, 10),
         ProducerInfo::is_empty,
     )
@@ -275,22 +283,22 @@ async fn loadbg_deja_en_espera_y_play_lo_pasa_al_aire() {
 }
 
 #[tokio::test]
-#[ignore = "necesita un CasparCG real"]
-async fn loadbg_auto_encadena_al_terminar_el_clip() {
+#[ignore = "needs a real CasparCG"]
+async fn loadbg_auto_chains_when_the_clip_ends() {
     let _guard = SERVER.lock().await;
     let client = connect().await;
 
     client.execute(Play::new(1, 10).clip(CLIP_3S)).await.unwrap();
     client.execute(Loadbg::new(1, 10, CLIP_10S).auto(true)).await.unwrap();
     eventually(
-        "clip corto al aire",
+        "short clip on air",
         || foreground(&client, 1, 10),
         |fg| fg.file_name() == Some(CLIP_3S),
     )
     .await;
     let start = Instant::now();
     eventually(
-        "encadena solo",
+        "it chains by itself",
         || foreground(&client, 1, 10),
         |fg| fg.file_name() == Some(CLIP_10S),
     )
@@ -299,27 +307,27 @@ async fn loadbg_auto_encadena_al_terminar_el_clip() {
 }
 
 #[tokio::test]
-#[ignore = "necesita un CasparCG real"]
-async fn load_deja_el_clip_detenido() {
+#[ignore = "needs a real CasparCG"]
+async fn load_leaves_the_clip_paused() {
     let _guard = SERVER.lock().await;
     let client = connect().await;
 
     client.execute(Load::new(1, 10).clip(CLIP_10S).seek(50)).await.unwrap();
     let fg = eventually(
-        "queda cargado y detenido",
+        "it is loaded and paused",
         || foreground(&client, 1, 10),
-        // SEEK 50 a 25 cuadros por segundo: detenido en el segundo 2. CasparCG tarda
-        // unos cuadros en informar la posición después de responder el LOAD.
+        // SEEK 50 at 25 frames per second: paused at second 2. CasparCG takes
+        // a few frames to report the position after answering the LOAD.
         |fg| fg.file_name() == Some(CLIP_10S) && fg.is_paused() == Some(true) && position(fg) == 2.0,
     )
     .await;
     tokio::time::sleep(Duration::from_millis(400)).await;
     let later = foreground(&client, 1, 10).await;
-    assert!((position(&later) - position(&fg)).abs() < 0.1, "LOAD no debe avanzar");
+    assert!((position(&later) - position(&fg)).abs() < 0.1, "LOAD must not advance");
 
     client.execute(Play::new(1, 10)).await.unwrap();
     eventually(
-        "parte con PLAY",
+        "it starts with PLAY",
         || foreground(&client, 1, 10),
         |fg| fg.is_paused() == Some(false),
     )
@@ -327,8 +335,8 @@ async fn load_deja_el_clip_detenido() {
 }
 
 #[tokio::test]
-#[ignore = "necesita un CasparCG real"]
-async fn acepta_transiciones_filtros_y_modo_de_escala() {
+#[ignore = "needs a real CasparCG"]
+async fn accepts_transitions_filters_and_scale_mode() {
     let _guard = SERVER.lock().await;
     let client = connect().await;
 
@@ -358,12 +366,12 @@ async fn acepta_transiciones_filtros_y_modo_de_escala() {
         .await
         .unwrap();
     let fg = eventually(
-        "clip con filtros al aire",
+        "clip with filters on air",
         || foreground(&client, 1, 10),
         |fg| fg.file_name() == Some(CLIP_10S),
     )
     .await;
-    // IN 25 LENGTH 50 a 25 cuadros por segundo: un tramo de 2 segundos desde el segundo 1.
+    // IN 25 LENGTH 50 at 25 frames per second: a 2-second section from second 1.
     assert_eq!(fg.file_clip(), Some((1.0, 2.0)));
     client
         .execute(Play::new(1, 10).clip(CLIP_10S).out_point(100).seekable(1))
@@ -372,22 +380,22 @@ async fn acepta_transiciones_filtros_y_modo_de_escala() {
 }
 
 #[tokio::test]
-#[ignore = "necesita un CasparCG real"]
-async fn los_errores_de_casparcg_llegan_con_su_codigo() {
+#[ignore = "needs a real CasparCG"]
+async fn casparcg_errors_arrive_with_their_code() {
     let _guard = SERVER.lock().await;
     let client = connect().await;
 
     let error = client.execute(Play::new(1, 10).clip("NO_EXISTE")).await.unwrap_err();
     assert!(error.as_command().is_some_and(|e| e.is_not_found()), "{error}");
 
-    // Nombres con comillas y barras llegan enteros: CasparCG busca el archivo y no lo encuentra.
+    // Names with quotes and backslashes arrive whole: CasparCG looks for the file and does not find it.
     let error = client
-        .execute(Play::new(1, 10).clip(r#"raro "con" \barras\"#))
+        .execute(Play::new(1, 10).clip(r#"odd "with" \slashes\"#))
         .await
         .unwrap_err();
     assert_eq!(error.code(), Some(404), "{error}");
 
-    // CLEAR_ON_404 responde 404 igual, y deja la capa sin el clip anterior.
+    // CLEAR_ON_404 still answers 404, and leaves the layer without the previous clip.
     client.execute(Play::new(1, 10).clip(CLIP_10S)).await.unwrap();
     let error = client
         .execute(Play::new(1, 10).clip("NO_EXISTE").clear_on_404(true))
@@ -395,29 +403,29 @@ async fn los_errores_de_casparcg_llegan_con_su_codigo() {
         .unwrap_err();
     assert_eq!(error.code(), Some(404));
     eventually(
-        "la capa ya no muestra el clip",
+        "the layer no longer shows the clip",
         || foreground(&client, 1, 10),
         |fg| fg.file_name().is_none(),
     )
     .await;
 
-    // Un canal que no existe: CasparCG 2.5.1 responde 400 con el comando repetido.
+    // A channel that does not exist: CasparCG 2.5.1 answers 400 with the command echoed.
     let error = client.execute(Play::new(9, 10).clip(CLIP_10S)).await.unwrap_err();
     let command = error.as_command().unwrap();
     assert_eq!(command.code(), 400);
     assert!(command.response.data[0].contains("PLAY 9-10"));
 
-    let error = client.execute(Custom::new("NO_ES_UN_COMANDO")).await.unwrap_err();
+    let error = client.execute(Custom::new("NOT_A_COMMAND")).await.unwrap_err();
     assert_eq!(error.code(), Some(400));
 
-    // Después de los errores la conexión sigue sirviendo.
+    // After the errors the connection keeps working.
     assert!(client.is_connected());
     client.execute(Play::new(1, 10).clip(CLIP_10S)).await.unwrap();
 }
 
 #[tokio::test]
-#[ignore = "necesita un CasparCG real"]
-async fn clear_vacia_la_capa_o_el_canal_y_los_canales_son_independientes() {
+#[ignore = "needs a real CasparCG"]
+async fn clear_empties_the_layer_or_the_channel_and_channels_are_independent() {
     let _guard = SERVER.lock().await;
     let client = connect().await;
 
@@ -428,7 +436,7 @@ async fn clear_vacia_la_capa_o_el_canal_y_los_canales_son_independientes() {
         .await
         .unwrap();
     let info = eventually(
-        "dos capas con contenido",
+        "two layers with content",
         || async { client.execute(InfoChannel::new(1)).await.unwrap() },
         |info| info.layers.iter().filter(|l| !l.foreground.is_empty()).count() == 2,
     )
@@ -437,7 +445,7 @@ async fn clear_vacia_la_capa_o_el_canal_y_los_canales_son_independientes() {
 
     client.execute(Clear::layer(1, 10)).await.unwrap();
     eventually(
-        "queda solo la capa 20",
+        "only layer 20 is left",
         || foreground(&client, 1, 10),
         ProducerInfo::is_empty,
     )
@@ -445,29 +453,29 @@ async fn clear_vacia_la_capa_o_el_canal_y_los_canales_son_independientes() {
     assert!(!foreground(&client, 1, 20).await.is_empty());
 
     client.execute(Clear::channel(1)).await.unwrap();
-    eventually("canal 1 vacío", || foreground(&client, 1, 20), ProducerInfo::is_empty).await;
+    eventually("channel 1 empty", || foreground(&client, 1, 20), ProducerInfo::is_empty).await;
 
-    // El canal 2 no se enteró de nada.
+    // Channel 2 noticed nothing.
     assert_eq!(foreground(&client, 2, 10).await.file_name(), Some(CLIP_3S));
 }
 
 #[tokio::test]
-#[ignore = "necesita un CasparCG real"]
-async fn osc_subscribe_y_unsubscribe() {
+#[ignore = "needs a real CasparCG"]
+async fn osc_subscribe_and_unsubscribe() {
     let _guard = SERVER.lock().await;
     let client = connect().await;
     client.execute(OscSubscribe::new(6351)).await.unwrap();
     client.execute(OscUnsubscribe::new(6351)).await.unwrap();
     let error = client
-        .execute(Custom::new("OSC SUBSCRIBE no_es_puerto"))
+        .execute(Custom::new("OSC SUBSCRIBE not_a_port"))
         .await
         .unwrap_err();
     assert_eq!(error.code(), Some(403), "{error}");
 }
 
 #[tokio::test]
-#[ignore = "necesita un CasparCG real"]
-async fn muchos_comandos_a_la_vez_se_emparejan_bien() {
+#[ignore = "needs a real CasparCG"]
+async fn many_commands_at_once_are_matched_correctly() {
     let _guard = SERVER.lock().await;
     let client = connect().await;
     client
@@ -475,7 +483,7 @@ async fn muchos_comandos_a_la_vez_se_emparejan_bien() {
         .await
         .unwrap();
 
-    // Mezcla de respuestas de una línea, de varias y con XML, todas en vuelo a la vez.
+    // A mix of one-line, multi-line and XML responses, all in flight at once.
     let mut tasks = Vec::new();
     for n in 0..60u32 {
         let client = client.clone();

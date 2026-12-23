@@ -1,6 +1,6 @@
-//! Se conecta a un CasparCG, muestra los avisos de la conexión y consulta `INFO`
-//! cada dos segundos. Sirve para ver la reconexión en vivo: basta reiniciar
-//! CasparCG mientras corre.
+//! Connects to a CasparCG, prints the connection events and queries `INFO`
+//! every two seconds. Useful to watch reconnection live: just restart
+//! CasparCG while it runs.
 //!
 //! ```text
 //! cargo run --example monitor -- 127.0.0.1 5250
@@ -25,14 +25,14 @@ async fn main() {
     let mut events = client.events();
     tokio::spawn(async move {
         while let Ok(event) = events.recv().await {
-            println!("aviso: {event:?}");
+            println!("event: {event:?}");
         }
     });
 
     loop {
         match client.execute(Info).await {
-            Ok(channels) => println!("INFO: {} canales", channels.len()),
-            Err(error) => println!("INFO falló: {error}"),
+            Ok(channels) => println!("INFO: {} channels", channels.len()),
+            Err(error) => println!("INFO failed: {error}"),
         }
         tokio::time::sleep(Duration::from_secs(2)).await;
     }

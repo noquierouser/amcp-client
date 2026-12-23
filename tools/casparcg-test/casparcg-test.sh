@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
-# CasparCG Server 2.5.1 de pruebas para amcp-client, en un contenedor de podman.
-#   tools/casparcg-test/casparcg-test.sh start    lo levanta (AMCP en 127.0.0.1:5251)
+# Test CasparCG Server 2.5.1 for amcp-client, in a podman container.
+#   tools/casparcg-test/casparcg-test.sh start    starts it (AMCP on 127.0.0.1:5251)
 #   tools/casparcg-test/casparcg-test.sh stop | restart | status | logs
 #
-# No es el CasparCG del canal ni usa su puerto: escucha en 5251 y solo en este equipo.
-# Tiene dos canales 720p25 sin salidas y tres medios de prueba generados con ffmpeg.
+# It is not the on-air CasparCG and does not use its port: it listens on 5251, on this
+# machine only. It has two 720p25 channels with no consumers and three test media files
+# generated with ffmpeg.
 #
-# Usa la imagen localhost/otl-casparcg:2.5.1, que se construye en el proyecto
-# Overtime Lite con `tools/casparcg/casparcg.sh build`. Trae CasparCG Server 2.5.1
-# y el escáner de medios 1.4.0 sobre Ubuntu 24.04.
+# It uses the image localhost/otl-casparcg:2.5.1, built in the Overtime Lite project
+# with `tools/casparcg/casparcg.sh build`. It carries CasparCG Server 2.5.1 and
+# media scanner 1.4.0 on Ubuntu 24.04.
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
@@ -29,7 +30,7 @@ make_media() {
 
 case "${1:-}" in
   start)
-    podman image exists "$IMAGE" || { echo "Falta la imagen $IMAGE. Ver el comentario al inicio de este archivo." >&2; exit 1; }
+    podman image exists "$IMAGE" || { echo "Image $IMAGE is missing. See the comment at the top of this file." >&2; exit 1; }
     make_media
     mkdir -p "$LOGS"
     podman rm -f "$NAME" >/dev/null 2>&1 || true
@@ -38,18 +39,18 @@ case "${1:-}" in
       -v "$MEDIA":/casparcg/media:ro -v "$LOGS":/casparcg/log \
       -v "$HERE/casparcg.config":/casparcg/casparcg.config:ro \
       "$IMAGE" >/dev/null
-    # Espera a que responda PING.
+    # Wait until it answers PING.
     for _ in $(seq 1 60); do
       if (printf 'PING\r\n'; sleep 0.3) | timeout 2 nc 127.0.0.1 "$PORT" 2>/dev/null | grep -q PONG; then
-        echo "CasparCG de pruebas listo: AMCP 127.0.0.1:$PORT · registros en $LOGS"; exit 0
+        echo "Test CasparCG ready: AMCP 127.0.0.1:$PORT · logs in $LOGS"; exit 0
       fi
       sleep 0.5
     done
-    echo "CasparCG de pruebas no respondió PING en 127.0.0.1:$PORT" >&2; exit 1 ;;
+    echo "Test CasparCG did not answer PING on 127.0.0.1:$PORT" >&2; exit 1 ;;
   stop)
-    podman rm -f "$NAME" >/dev/null && echo "detenido" ;;
+    podman rm -f "$NAME" >/dev/null && echo "stopped" ;;
   restart)
-    podman restart -t 2 "$NAME" >/dev/null && echo "reiniciado" ;;
+    podman restart -t 2 "$NAME" >/dev/null && echo "restarted" ;;
   status)
     podman ps --filter "name=$NAME" --format '{{.Names}} {{.Status}} {{.Ports}}' ;;
   logs)

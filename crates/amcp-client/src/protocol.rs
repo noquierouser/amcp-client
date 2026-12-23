@@ -1,26 +1,26 @@
-//! El protocolo AMCP visto como texto: respuestas, códigos y el decodificador.
+//! The AMCP protocol seen as text: responses, codes and the decoder.
 //!
-//! Este módulo no hace red ni usa tiempo. Recibe bytes y entrega mensajes, para que
-//! todo lo que puede fallar al leer una respuesta se pueda probar sin un servidor.
+//! This module does no networking and uses no clock. It takes bytes and returns messages, so
+//! that everything that can fail when reading a response can be tested without a server.
 
 use std::collections::VecDeque;
 
-/// Tope de bytes acumulados sin encontrar un fin de línea. Evita que un servidor
-/// que manda basura sin `\r\n` haga crecer la memoria sin límite.
+/// Cap on bytes buffered without finding a line ending. Keeps a server that
+/// sends garbage with no `\r\n` from growing memory without limit.
 const MAX_PENDING_BYTES: usize = 16 * 1024 * 1024;
 
-/// Familia a la que pertenece un código de respuesta.
+/// The family a response code belongs to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ResponseKind {
-    /// 1xx: información sobre un evento.
+    /// 1xx: information about an event.
     Info,
-    /// 2xx: el comando se ejecutó.
+    /// 2xx: the command was executed.
     Ok,
-    /// 4xx: el comando está mal o pide algo que no existe.
+    /// 4xx: the command is wrong or asks for something that does not exist.
     ClientError,
-    /// 5xx: el servidor no pudo ejecutar el comando.
+    /// 5xx: the server could not execute the command.
     ServerError,
-    /// Cualquier otro código.
+    /// Any other code.
     Unknown,
 }
 
@@ -36,10 +36,10 @@ impl ResponseKind {
     }
 }
 
-/// Descripción de un código de respuesta conocido.
+/// Description of a known response code.
 ///
-/// La tabla es la de `casparcg-connection`, más el código 504 que CasparCG 2.5
-/// manda cuando su cola de comandos está llena.
+/// The table is the one from `casparcg-connection`, plus code 504, which CasparCG 2.5
+/// sends when its command queue is full.
 pub fn status_message(code: u16) -> Option<&'static str> {
     Some(match code {
         100 => "Information about an event.",
@@ -61,16 +61,16 @@ pub fn status_message(code: u16) -> Option<&'static str> {
     })
 }
 
-/// Una respuesta de CasparCG tal como llegó, sin interpretar sus datos.
+/// A response from CasparCG as it arrived, with its data unparsed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RawResponse {
-    /// Identificador del pedido (`RES <id> ...`), si la respuesta lo trae.
+    /// Request identifier (`RES <id> ...`), if the response carries one.
     pub req_id: Option<String>,
-    /// Código de tres cifras.
+    /// Three-digit code.
     pub code: u16,
-    /// Texto que sigue al código, por ejemplo `PLAY OK` o `QUEUE OVERFLOW`.
+    /// Text after the code, for example `PLAY OK` or `QUEUE OVERFLOW`.
     pub text: String,
-    /// Líneas de datos. Vacío en las respuestas que no traen datos.
+    /// Data lines. Empty for responses that carry no data.
     pub data: Vec<String>,
 }
 
@@ -79,11 +79,11 @@ impl RawResponse {
         ResponseKind::from_code(self.code)
     }
 
-    /// Nombre del comando al que responde, cuando el servidor lo incluye.
+    /// Name of the command it answers, when the server includes it.
     ///
-    /// Es el texto sin la palabra final `OK`, `ERROR` o `FAILED`: para
-    /// `202 INFO CONFIG OK` es `INFO CONFIG`. Algunas respuestas no nombran
-    /// el comando (`400 ERROR`) o no terminan en esas palabras (`504 QUEUE OVERFLOW`).
+    /// It is the text without the final word `OK`, `ERROR` or `FAILED`: for
+    /// `202 INFO CONFIG OK` it is `INFO CONFIG`. Some responses do not name
+    /// the command (`400 ERROR`) or do not end in those words (`504 QUEUE OVERFLOW`).
     pub fn action(&self) -> Option<&str> {
         let text = self.text.trim();
         for word in ["OK", "ERROR", "FAILED"] {
@@ -105,22 +105,22 @@ impl RawResponse {
     }
 }
 
-/// Un mensaje completo recibido del servidor.
+/// A complete message received from the server.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Incoming {
-    /// Respuesta a `PING`. Lleva el texto que el servidor repite después de `PONG`.
+    /// Response to `PING`. Carries the text the server echoes after `PONG`.
     Pong(String),
-    /// Respuesta a un comando.
+    /// Response to a command.
     Response(RawResponse),
-    /// Línea que no es una respuesta reconocible. Se entrega para poder registrarla.
+    /// A line that is not a recognisable response. Returned so it can be logged.
     Unrecognized(String),
 }
 
-/// Parte una línea de estado en identificador, código y texto.
+/// Splits a status line into identifier, code and text.
 ///
-/// Acepta `RES <id> 202 PLAY OK`, `202 PLAY OK`, `400 ERROR` y también formas
-/// que CasparCG 2.5 manda de verdad y que no terminan en `OK`, `ERROR` o `FAILED`,
-/// como `504 QUEUE OVERFLOW`, `403 OSC SUBSCRIBE BAD PORT` o `402  ERROR`.
+/// Accepts `RES <id> 202 PLAY OK`, `202 PLAY OK`, `400 ERROR` and also shapes
+/// CasparCG 2.5 really sends that do not end in `OK`, `ERROR` or `FAILED`,
+/// such as `504 QUEUE OVERFLOW`, `403 OSC SUBSCRIBE BAD PORT` or `402  ERROR`.
 pub fn parse_status_line(line: &str) -> Option<(Option<String>, u16, String)> {
     let (req_id, rest) = match line.strip_prefix("RES ") {
         Some(rest) => {
@@ -145,15 +145,15 @@ pub fn parse_status_line(line: &str) -> Option<(Option<String>, u16, String)> {
     Some((req_id, code, text.trim().to_owned()))
 }
 
-/// Convierte el flujo de bytes de la conexión en mensajes completos.
+/// Turns the byte stream of the connection into complete messages.
 ///
-/// Las respuestas pueden llegar partidas en cualquier punto, incluso en medio de un
-/// carácter de varios bytes, o varias juntas en un mismo paquete. El decodificador
-/// guarda lo incompleto hasta que llegue el resto.
+/// Responses can arrive split at any point, even in the middle of a
+/// multi-byte character, or several together in one packet. The decoder
+/// keeps what is incomplete until the rest arrives.
 ///
-/// El único separador de línea es `\r\n`. Un `\n` suelto es parte de la línea: así
-/// llega el XML de `INFO`, que ocupa varias líneas de texto dentro de una sola
-/// línea del protocolo.
+/// The only line separator is `\r\n`. A lone `\n` is part of the line: that is how
+/// the `INFO` XML arrives, taking several lines of text inside a single
+/// protocol line.
 #[derive(Debug, Default)]
 pub struct Decoder {
     pending: Vec<u8>,
@@ -165,22 +165,22 @@ impl Decoder {
         Self::default()
     }
 
-    /// Descarta lo que quedó a medias. Se usa al perder o recuperar la conexión,
-    /// porque una respuesta cortada ya no se va a completar.
+    /// Drops whatever was left half-read. Used when the connection is lost or regained,
+    /// because a cut response will never be completed.
     pub fn reset(&mut self) {
         self.pending.clear();
         self.lines.clear();
     }
 
-    /// Indica si quedó una respuesta a medio recibir.
+    /// Whether a response is half-received.
     pub fn has_partial(&self) -> bool {
         !self.pending.is_empty() || !self.lines.is_empty()
     }
 
-    /// Agrega bytes recién leídos y devuelve los mensajes que quedaron completos.
+    /// Adds freshly read bytes and returns the messages that are now complete.
     pub fn feed(&mut self, bytes: &[u8]) -> Vec<Incoming> {
-        // Solo hace falta buscar el separador desde un byte antes de lo nuevo,
-        // por si el `\r` había llegado en el paquete anterior.
+        // The separator only needs to be searched from one byte before the new data,
+        // in case the `\r` arrived in the previous packet.
         let mut search_from = self.pending.len().saturating_sub(1);
         self.pending.extend_from_slice(bytes);
 
@@ -197,7 +197,7 @@ impl Decoder {
         if self.pending.len() > MAX_PENDING_BYTES {
             self.pending.clear();
             out.push(Incoming::Unrecognized(
-                "se descartó una línea sin terminar que superó el tamaño máximo".to_owned(),
+                "dropped an unterminated line that exceeded the maximum size".to_owned(),
             ));
         }
         self.drain_messages(&mut out);
@@ -220,7 +220,7 @@ impl Decoder {
 
             let Some((req_id, code, text)) = parse_status_line(line) else {
                 let line = self.lines.pop_front().unwrap_or_default();
-                // Las líneas vacías sueltas no aportan nada.
+                // Lone empty lines add nothing.
                 if !line.is_empty() {
                     out.push(Incoming::Unrecognized(line));
                 }
@@ -228,20 +228,20 @@ impl Decoder {
             };
 
             let data = match code {
-                // Varias líneas de datos, terminadas por una línea vacía.
+                // Several data lines, ended by an empty line.
                 200 => {
                     let Some(end) = self.lines.iter().skip(1).position(String::is_empty) else {
-                        return; // Falta el final: se espera más.
+                        return; // The end is missing: wait for more.
                     };
                     self.lines.pop_front();
                     let data: Vec<String> = self.lines.drain(..end).collect();
-                    self.lines.pop_front(); // la línea vacía
+                    self.lines.pop_front(); // the empty line
                     data
                 }
-                // Una sola línea de datos.
+                // A single data line.
                 201 | 400 => {
                     if self.lines.len() < 2 {
-                        return; // Falta la línea de datos: se espera más.
+                        return; // The data line is missing: wait for more.
                     }
                     self.lines.pop_front();
                     vec![self.lines.pop_front().unwrap_or_default()]
@@ -284,7 +284,7 @@ mod tests {
     }
 
     #[test]
-    fn linea_de_estado_con_y_sin_identificador() {
+    fn status_line_with_and_without_identifier() {
         assert_eq!(
             parse_status_line("RES abc 202 PLAY OK"),
             Some((Some("abc".into()), 202, "PLAY OK".into()))
@@ -295,8 +295,8 @@ mod tests {
     }
 
     #[test]
-    fn linea_de_estado_con_formas_reales_de_casparcg_2_5() {
-        // Vistas en un CasparCG 2.5.1 real o en su código.
+    fn status_line_with_real_shapes_from_casparcg_2_5() {
+        // Seen on a real CasparCG 2.5.1 or in its source.
         assert_eq!(
             parse_status_line("RES r9 403 OSC SUBSCRIBE BAD PORT"),
             Some((Some("r9".into()), 403, "OSC SUBSCRIBE BAD PORT".into()))
@@ -313,11 +313,11 @@ mod tests {
     }
 
     #[test]
-    fn lineas_que_no_son_de_estado() {
+    fn lines_that_are_not_status_lines() {
         for line in [
             "",
             "PONG",
-            "hola",
+            "hello",
             "20 OK",
             "2020 OK",
             "202OK",
@@ -327,13 +327,13 @@ mod tests {
         ] {
             assert_eq!(parse_status_line(line), None, "{line:?}");
         }
-        // Un nombre de clip que parte con tres cifras se confundiría con un estado
-        // solo si estuviera fuera de un bloque de datos; dentro del bloque no se analiza.
+        // A clip name starting with three digits would be mistaken for a status
+        // only outside a data block; inside the block it is not parsed.
         assert!(parse_status_line("100 AÑOS").is_some());
     }
 
     #[test]
-    fn accion_de_la_respuesta() {
+    fn response_action() {
         let r = |text: &str| RawResponse {
             req_id: None,
             code: 202,
@@ -349,7 +349,7 @@ mod tests {
     }
 
     #[test]
-    fn respuesta_completa_sin_datos() {
+    fn complete_response_without_data() {
         let mut d = Decoder::new();
         assert_eq!(
             d.feed(b"RES cmd1 202 PLAY OK\r\n"),
@@ -359,7 +359,7 @@ mod tests {
     }
 
     #[test]
-    fn respuesta_de_una_linea_de_datos() {
+    fn response_with_one_data_line() {
         let mut d = Decoder::new();
         assert_eq!(
             d.feed(b"RES v 201 VERSION OK\r\n2.5.1 N/A Stable\r\n"),
@@ -368,7 +368,7 @@ mod tests {
     }
 
     #[test]
-    fn respuesta_de_varias_lineas() {
+    fn response_with_several_lines() {
         let mut d = Decoder::new();
         assert_eq!(
             d.feed(b"RES i 200 INFO OK\r\n1 720p2500 PLAYING\r\n2 720p2500 PLAYING\r\n\r\n"),
@@ -383,13 +383,13 @@ mod tests {
     }
 
     #[test]
-    fn lista_vacia() {
+    fn empty_list() {
         let mut d = Decoder::new();
         assert_eq!(d.feed(b"200 CLS OK\r\n\r\n"), vec![response(None, 200, "CLS OK", &[])]);
     }
 
     #[test]
-    fn error_400_trae_el_comando_rechazado() {
+    fn error_400_carries_the_rejected_command() {
         let mut d = Decoder::new();
         assert_eq!(
             d.feed(b"RES r4 400 ERROR\r\nREQ r4 FOO BAR\r\n"),
@@ -398,8 +398,8 @@ mod tests {
     }
 
     #[test]
-    fn xml_de_varias_lineas_es_un_solo_dato() {
-        // Así responde `INFO 1` en CasparCG 2.5.1: el XML usa `\n` y termina en `\n\r\n`.
+    fn multi_line_xml_is_a_single_data_item() {
+        // This is how `INFO 1` answers on CasparCG 2.5.1: the XML uses `\n` and ends in `\n\r\n`.
         let xml = "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<channel>\n   <format>720p2500</format>\n</channel>\n";
         let wire = format!("RES x 201 INFO OK\r\n{xml}\r\n");
         let mut d = Decoder::new();
@@ -410,7 +410,7 @@ mod tests {
     }
 
     #[test]
-    fn respuesta_fragmentada_byte_a_byte() {
+    fn response_split_byte_by_byte() {
         let wire = "RES a 200 CLS OK\r\n\"Ñandú\"  MOVIE  1 20260101000000 25 1/25\r\n\r\nRES b 202 PLAY OK\r\n";
         let mut d = Decoder::new();
         let mut got = Vec::new();
@@ -433,7 +433,7 @@ mod tests {
     }
 
     #[test]
-    fn fragmentada_en_todos_los_puntos_de_corte() {
+    fn split_at_every_cut_point() {
         let wire =
             "PONG abc\r\nRES a 201 VERSION OK\r\n2.5.1\r\nRES b 200 INFO OK\r\n1 PAL PLAYING\r\n\r\n202 STOP OK\r\n";
         let mut whole = Decoder::new();
@@ -443,12 +443,12 @@ mod tests {
             let mut d = Decoder::new();
             let mut got = d.feed(&wire.as_bytes()[..cut]);
             got.extend(d.feed(&wire.as_bytes()[cut..]));
-            assert_eq!(got, expected, "corte en {cut}");
+            assert_eq!(got, expected, "cut at {cut}");
         }
     }
 
     #[test]
-    fn varias_respuestas_en_un_paquete() {
+    fn several_responses_in_one_packet() {
         let mut d = Decoder::new();
         let got = d.feed(b"RES 1 202 PLAY OK\r\nRES 2 404 PLAY FAILED\r\nRES 3 202 STOP OK\r\n");
         assert_eq!(
@@ -462,7 +462,7 @@ mod tests {
     }
 
     #[test]
-    fn espera_el_final_de_una_lista() {
+    fn waits_for_the_end_of_a_list() {
         let mut d = Decoder::new();
         assert_eq!(d.feed(b"200 CLS OK\r\n\"A\"  MOVIE\r\n"), vec![]);
         assert!(d.has_partial());
@@ -474,7 +474,7 @@ mod tests {
     }
 
     #[test]
-    fn espera_la_linea_de_datos() {
+    fn waits_for_the_data_line() {
         let mut d = Decoder::new();
         assert_eq!(d.feed(b"201 VERSION OK\r\n"), vec![]);
         assert_eq!(d.feed(b"2.5.1\r"), vec![]);
@@ -482,8 +482,8 @@ mod tests {
     }
 
     #[test]
-    fn un_dato_que_parece_estado_no_corta_la_lista() {
-        // Un clip llamado `202 PLAY OK` dentro de un CLS es un dato, no una respuesta.
+    fn data_that_looks_like_a_status_does_not_cut_the_list() {
+        // A clip named `202 PLAY OK` inside a CLS is data, not a response.
         let mut d = Decoder::new();
         assert_eq!(
             d.feed(b"200 CLS OK\r\n202 PLAY OK\r\n\r\n"),
@@ -492,7 +492,7 @@ mod tests {
     }
 
     #[test]
-    fn pong_con_y_sin_texto() {
+    fn pong_with_and_without_text() {
         let mut d = Decoder::new();
         assert_eq!(
             d.feed(b"PONG\r\nPONG abc def\r\n"),
@@ -501,7 +501,7 @@ mod tests {
     }
 
     #[test]
-    fn pong_entre_respuestas() {
+    fn pong_between_responses() {
         let mut d = Decoder::new();
         assert_eq!(
             d.feed(b"RES 1 202 PLAY OK\r\nPONG k1\r\nRES 2 202 STOP OK\r\n"),
@@ -514,19 +514,19 @@ mod tests {
     }
 
     #[test]
-    fn linea_desconocida_se_entrega_y_no_frena_lo_siguiente() {
+    fn unknown_line_is_returned_and_does_not_stop_what_follows() {
         let mut d = Decoder::new();
         assert_eq!(
-            d.feed(b"basura\r\n\r\nRES 1 202 PLAY OK\r\n"),
+            d.feed(b"garbage\r\n\r\nRES 1 202 PLAY OK\r\n"),
             vec![
-                Incoming::Unrecognized("basura".into()),
+                Incoming::Unrecognized("garbage".into()),
                 response(Some("1"), 202, "PLAY OK", &[])
             ]
         );
     }
 
     #[test]
-    fn reset_descarta_lo_incompleto() {
+    fn reset_drops_what_is_incomplete() {
         let mut d = Decoder::new();
         assert_eq!(d.feed(b"RES 1 200 CLS OK\r\n\"A\"\r\n\"B"), vec![]);
         d.reset();
@@ -538,14 +538,14 @@ mod tests {
     }
 
     #[test]
-    fn utf8_invalido_no_rompe() {
+    fn invalid_utf8_does_not_break() {
         let mut d = Decoder::new();
         let got = d.feed(b"201 CINF OK\r\n\"\xff\xfe\"  MOVIE\r\n");
         assert_eq!(got.len(), 1);
     }
 
     #[test]
-    fn un_salto_de_linea_suelto_no_termina_la_linea() {
+    fn a_lone_line_feed_does_not_end_the_line() {
         let mut d = Decoder::new();
         assert_eq!(d.feed(b"202 PLAY OK\n"), vec![]);
         assert_eq!(d.feed(b"\r\n"), vec![response(None, 202, "PLAY OK", &[])]);

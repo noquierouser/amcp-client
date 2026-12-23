@@ -1,12 +1,12 @@
-//! Comandos de consulta y los demás que el núcleo necesita: `INFO`, `CINF`, `CLS`,
-//! `VERSION`, `OSC SUBSCRIBE` y el comando libre.
+//! Query commands and the others the core needs: `INFO`, `CINF`, `CLS`,
+//! `VERSION`, `OSC SUBSCRIBE` and the custom command.
 
 use super::info::{ChannelInfo, parse_channel_info};
 use super::{Command, CustomParams, CustomValue, Line, channel_layer, quote};
 use crate::protocol::RawResponse;
 use crate::types::{Version, VersionInfo};
 
-/// `VERSION`: versión del servidor.
+/// `VERSION`: the server version.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct GetVersion;
 
@@ -21,7 +21,7 @@ impl Command for GetVersion {
         let full = response
             .data
             .first()
-            .ok_or("la respuesta no trae la versión")?
+            .ok_or("the response does not carry the version")?
             .trim()
             .to_owned();
         let detected = Version::detect(&full);
@@ -33,21 +33,21 @@ impl Command for GetVersion {
     }
 }
 
-/// Una línea de la respuesta de `INFO`: un canal del servidor.
+/// One line of the `INFO` response: a channel of the server.
 #[derive(Debug, Clone, PartialEq)]
 pub struct InfoEntry {
-    /// Número del canal, desde 1.
+    /// Channel number, from 1.
     pub channel: u32,
-    /// Nombre del formato de video, por ejemplo `1080i5000`.
+    /// Name of the video format, for example `1080i5000`.
     pub format: String,
-    /// El número del nombre del formato dividido por 100: 50 para `720p5000` y
-    /// también para `1080i5000`, donde cuenta campos. `None` si el nombre no lo trae.
+    /// The number in the format name divided by 100: 50 for `720p5000` and
+    /// also for `1080i5000`, where it counts fields. `None` if the name has none.
     pub channel_rate: Option<f64>,
-    /// Igual que `channel_rate`. `casparcg-connection` entrega los dos con el mismo valor.
+    /// Same as `channel_rate`. `casparcg-connection` gives both with the same value.
     pub frame_rate: Option<f64>,
-    /// Si el formato es entrelazado. `None` si el nombre no lo dice.
+    /// Whether the format is interlaced. `None` if the name does not say.
     pub interlaced: Option<bool>,
-    /// Estado que informa el servidor. CasparCG 2.5 siempre dice `PLAYING`.
+    /// Status reported by the server. CasparCG 2.5 always says `PLAYING`.
     pub status: String,
 }
 
@@ -67,15 +67,15 @@ fn parse_info_entry(line: &str) -> Option<InfoEntry> {
     })
 }
 
-/// Saca del nombre de un formato si es entrelazado y su número de cuadros o campos.
+/// Reads from a format name whether it is interlaced and its frame or field count.
 fn format_rate(format: &str) -> (Option<bool>, Option<f64>) {
     match format.to_ascii_uppercase().as_str() {
         "PAL" => return (Some(true), Some(50.0)),
         "NTSC" => return (Some(true), Some(59.94)),
         _ => {}
     }
-    // Formas como `720p5000`, `1080i5994` o `dci1080p2400`: una letra `p` o `i`
-    // seguida solo de cifras hasta el final.
+    // Shapes like `720p5000`, `1080i5994` or `dci1080p2400`: a letter `p` or `i`
+    // followed only by digits up to the end.
     let Some(pos) = format.rfind(['p', 'i']) else {
         return (None, None);
     };
@@ -87,7 +87,7 @@ fn format_rate(format: &str) -> (Option<bool>, Option<f64>) {
     (Some(interlaced), digits.parse::<f64>().ok().map(|n| n / 100.0))
 }
 
-/// `INFO`: lista los canales del servidor.
+/// `INFO`: lists the channels of the server.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Info;
 
@@ -103,7 +103,7 @@ impl Command for Info {
     }
 }
 
-/// `INFO <canal>`: estado de un canal y de todas sus capas.
+/// `INFO <channel>`: state of a channel and all its layers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct InfoChannel {
     pub channel: u16,
@@ -123,14 +123,14 @@ impl Command for InfoChannel {
     }
 
     fn parse_response(&self, response: &RawResponse) -> Result<ChannelInfo, String> {
-        parse_channel_info(response.data.first().ok_or("la respuesta no trae datos")?)
+        parse_channel_info(response.data.first().ok_or("the response carries no data")?)
     }
 }
 
-/// `INFO <canal>-<capa>`: estado de una capa.
+/// `INFO <channel>-<layer>`: state of a layer.
 ///
-/// CasparCG responde con la misma forma que para el canal completo, limitada a
-/// esa capa.
+/// CasparCG answers in the same shape as for the whole channel, limited to
+/// that layer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct InfoLayer {
     pub channel: u16,
@@ -151,11 +151,11 @@ impl Command for InfoLayer {
     }
 
     fn parse_response(&self, response: &RawResponse) -> Result<ChannelInfo, String> {
-        parse_channel_info(response.data.first().ok_or("la respuesta no trae datos")?)
+        parse_channel_info(response.data.first().ok_or("the response carries no data")?)
     }
 }
 
-/// Tipo de un medio según el escáner de medios.
+/// Type of a media file according to the media scanner.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ClipType {
     Movie,
@@ -163,7 +163,7 @@ pub enum ClipType {
     Audio,
 }
 
-/// Fecha de modificación de un medio, tal como la informa el escáner: sin zona horaria.
+/// Modification date of a media file, as the scanner reports it: with no time zone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ClipDateTime {
     pub year: u16,
@@ -175,7 +175,7 @@ pub struct ClipDateTime {
 }
 
 impl ClipDateTime {
-    /// Lee la forma `20230609071314`.
+    /// Reads the form `20230609071314`.
     pub fn parse(text: &str) -> Option<Self> {
         if text.len() != 14 || !text.bytes().all(|b| b.is_ascii_digit()) {
             return None;
@@ -198,30 +198,30 @@ impl ClipDateTime {
     }
 }
 
-/// Un medio de la carpeta de medios, como lo informan `CINF` y `CLS`.
+/// A file in the media folder, as reported by `CINF` and `CLS`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClipInfo {
-    /// Nombre con que se pide el clip, sin extensión.
+    /// Name the clip is requested by, without extension.
     pub clip: String,
     pub kind: ClipType,
-    /// Tamaño del archivo en bytes.
+    /// File size in bytes.
     pub size: u64,
     pub datetime: Option<ClipDateTime>,
-    /// Duración en cuadros. Cero en las imágenes.
+    /// Duration in frames. Zero for stills.
     pub frames: u64,
-    /// Duración de un cuadro como fracción de segundo: `(1, 25)` para 25 cuadros
-    /// por segundo. `None` si no viene o si es `0/1`, como en las imágenes.
+    /// Duration of one frame as a fraction of a second: `(1, 25)` for 25 frames
+    /// per second. `None` if missing or `0/1`, as in stills.
     pub time_base: Option<(u32, u32)>,
 }
 
 impl ClipInfo {
-    /// Cuadros por segundo.
+    /// Frames per second.
     pub fn frame_rate(&self) -> Option<f64> {
         let (num, den) = self.time_base?;
         Some(f64::from(den) / f64::from(num))
     }
 
-    /// Duración en segundos.
+    /// Duration in seconds.
     pub fn duration_seconds(&self) -> Option<f64> {
         let (num, den) = self.time_base?;
         Some(self.frames as f64 * f64::from(num) / f64::from(den))
@@ -229,7 +229,7 @@ impl ClipInfo {
 }
 
 fn parse_clip_info(line: &str) -> Option<ClipInfo> {
-    // `"NOMBRE"  MOVIE  tamaño fecha cuadros 1/25`. El nombre puede traer espacios.
+    // `"NAME"  MOVIE  size date frames 1/25`. The name may contain spaces.
     let rest = line.trim_start().strip_prefix('"')?;
     let end = rest.rfind('"')?;
     let clip = rest[..end].to_owned();
@@ -258,11 +258,11 @@ fn parse_clip_info(line: &str) -> Option<ClipInfo> {
     })
 }
 
-/// `CINF`: información de un medio.
+/// `CINF`: information about a media file.
 ///
-/// CasparCG no responde esto por sí mismo: le pregunta al escáner de medios. Con
-/// CasparCG 2.5.1 y el escáner 1.4.0, un medio que no existe responde `501`, igual
-/// que cuando el escáner no está corriendo.
+/// CasparCG does not answer this by itself: it asks the media scanner. With
+/// CasparCG 2.5.1 and scanner 1.4.0, a missing file answers `501`, the same
+/// as when the scanner is not running.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Cinf {
     pub clip: String,
@@ -282,14 +282,14 @@ impl Command for Cinf {
     }
 
     fn parse_response(&self, response: &RawResponse) -> Result<ClipInfo, String> {
-        let line = response.data.first().ok_or("la respuesta no trae datos")?;
-        parse_clip_info(line).ok_or_else(|| format!("no se entiende la línea `{line}`"))
+        let line = response.data.first().ok_or("the response carries no data")?;
+        parse_clip_info(line).ok_or_else(|| format!("cannot understand the line `{line}`"))
     }
 }
 
-/// `CLS`: lista los medios, de toda la carpeta o de una subcarpeta.
+/// `CLS`: lists the media, of the whole folder or of a subfolder.
 ///
-/// Igual que [`Cinf`], depende del escáner de medios.
+/// Like [`Cinf`], it depends on the media scanner.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Cls {
     pub sub_directory: Option<String>,
@@ -321,11 +321,11 @@ impl Command for Cls {
     }
 }
 
-/// `OSC SUBSCRIBE`: pide a CasparCG que mande su estado por OSC a la dirección de
-/// este cliente, al puerto UDP indicado. La suscripción dura lo que dura la
-/// conexión AMCP: después de reconectar hay que pedirla de nuevo.
+/// `OSC SUBSCRIBE`: asks CasparCG to send its state over OSC to this client's
+/// address, on the given UDP port. The subscription lasts as long as the AMCP
+/// connection: after reconnecting it has to be requested again.
 ///
-/// Existe en CasparCG 2.5 y no en `casparcg-connection`.
+/// Exists in CasparCG 2.5 and not in `casparcg-connection`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct OscSubscribe {
     pub port: u16,
@@ -349,7 +349,7 @@ impl Command for OscSubscribe {
     }
 }
 
-/// `OSC UNSUBSCRIBE`: termina una suscripción hecha con [`OscSubscribe`].
+/// `OSC UNSUBSCRIBE`: ends a subscription made with [`OscSubscribe`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct OscUnsubscribe {
     pub port: u16,
@@ -373,8 +373,8 @@ impl Command for OscUnsubscribe {
     }
 }
 
-/// Comando libre: manda el texto tal cual y devuelve la respuesta sin interpretar.
-/// Es la salida para lo que la biblioteca todavía no cubre.
+/// Custom command: sends the text as it is and returns the unparsed response.
+/// It is the way out for what the library does not cover yet.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Custom {
     pub command: String,
@@ -430,13 +430,13 @@ mod tests {
     }
 
     #[test]
-    fn texto_de_los_comandos() {
+    fn command_text() {
         assert_eq!(GetVersion.to_amcp(V), "VERSION");
         assert_eq!(Info.to_amcp(V), "INFO");
         assert_eq!(InfoChannel::new(1).to_amcp(V), "INFO 1");
         assert_eq!(InfoLayer::new(1, 10).to_amcp(V), "INFO 1-10");
         assert_eq!(Cinf::new("AMB").to_amcp(V), r#"CINF "AMB""#);
-        assert_eq!(Cinf::new("con espacio").to_amcp(V), r#"CINF "con espacio""#);
+        assert_eq!(Cinf::new("with space").to_amcp(V), r#"CINF "with space""#);
         assert_eq!(Cls::new().to_amcp(V), "CLS");
         assert_eq!(Cls::new().sub_directory("02 SPOTS").to_amcp(V), r#"CLS "02 SPOTS""#);
         assert_eq!(OscSubscribe::new(6251).to_amcp(V), "OSC SUBSCRIBE 6251");
@@ -444,7 +444,7 @@ mod tests {
     }
 
     #[test]
-    fn comando_libre_original() {
+    fn custom_command_original() {
         let cmd = Custom::new("MYCOMMAND")
             .param("channel", 1)
             .param("layer", 10)
@@ -516,7 +516,7 @@ mod tests {
     }
 
     #[test]
-    fn info_con_formatos_que_el_original_no_entiende() {
+    fn info_with_formats_the_original_does_not_understand() {
         let got = Info
             .parse_response(&ok(
                 200,
@@ -588,8 +588,8 @@ mod tests {
     }
 
     #[test]
-    fn cls_con_lineas_reales_de_casparcg_2_5_1() {
-        // Copiadas de un CasparCG 2.5.1 con el escáner 1.4.0: dos espacios entre campos.
+    fn cls_with_real_lines_from_casparcg_2_5_1() {
+        // Copied from a CasparCG 2.5.1 with scanner 1.4.0: two spaces between fields.
         let got = Cls::new()
             .parse_response(&ok(
                 200,
@@ -597,8 +597,8 @@ mod tests {
                 &[
                     r#""AMCP TEST 3S"  MOVIE  34483 20261223055213 75 1/25"#,
                     r#""AMCP_TEST_STILL"  STILL  4352 20261223055213 0 0/1"#,
-                    r#""CARPETA/SEÑAL "ÑUBLE""  AUDIO  10 20261223055213 100 1001/30000"#,
-                    "esto no es un clip",
+                    r#""FOLDER/SEÑAL "ÑUBLE""  AUDIO  10 20261223055213 100 1001/30000"#,
+                    "this is not a clip",
                 ],
             ))
             .unwrap();
@@ -610,12 +610,12 @@ mod tests {
             (ClipType::Still, 0, None)
         );
         assert_eq!(got[1].frame_rate(), None);
-        assert_eq!(got[2].clip, r#"CARPETA/SEÑAL "ÑUBLE""#);
+        assert_eq!(got[2].clip, r#"FOLDER/SEÑAL "ÑUBLE""#);
         assert!((got[2].frame_rate().unwrap() - 29.97).abs() < 0.001);
     }
 
     #[test]
-    fn fecha_invalida_queda_vacia() {
+    fn invalid_date_is_left_empty() {
         assert_eq!(ClipDateTime::parse("20231340000000"), None);
         assert_eq!(ClipDateTime::parse("2023"), None);
         assert_eq!(ClipDateTime::parse("N/A"), None);

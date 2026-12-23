@@ -1,10 +1,10 @@
-//! Un servidor AMCP simulado, para probar sin un CasparCG real.
+//! A simulated AMCP server, for testing without a real CasparCG.
 //!
-//! Imita lo que un CasparCG 2.5.1 hace a nivel de protocolo: responde `PING`,
-//! repite el identificador de `REQ` en la respuesta y contesta los comandos más
-//! comunes. No reproduce nada. Sus respuestas por defecto se pueden cambiar con
-//! [`MockServer::on`], y también se le puede pedir que corte la conexión, que deje
-//! de responder o que mande texto arbitrario.
+//! It imitates what a CasparCG 2.5.1 does at protocol level: it answers `PING`,
+//! echoes the `REQ` identifier in the response and answers the most common
+//! commands. It plays nothing. Its default responses can be changed with
+//! [`MockServer::on`], and it can also be told to drop the connection, to stop
+//! answering or to send arbitrary text.
 
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
@@ -16,17 +16,17 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::broadcast;
 use tokio::task::JoinHandle;
 
-/// Lo que el servidor simulado contesta a un comando.
+/// What the simulated server answers to a command.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Reply {
-    /// Texto de la respuesta sin el prefijo `RES`, con sus fines de línea.
-    /// `None` es no contestar.
+    /// Response text without the `RES` prefix, with its line endings.
+    /// `None` means do not answer.
     text: Option<String>,
     delay: Duration,
 }
 
 impl Reply {
-    /// Respuesta de una línea, como `202 PLAY OK`.
+    /// One-line response, such as `202 PLAY OK`.
     pub fn status(status: &str) -> Reply {
         Reply {
             text: Some(format!("{status}\r\n")),
@@ -34,7 +34,7 @@ impl Reply {
         }
     }
 
-    /// Respuesta con una línea de datos, como las `201`.
+    /// Response with one data line, like the `201` ones.
     pub fn data(status: &str, data: &str) -> Reply {
         Reply {
             text: Some(format!("{status}\r\n{data}\r\n")),
@@ -42,7 +42,7 @@ impl Reply {
         }
     }
 
-    /// Respuesta con varias líneas de datos, como las `200`.
+    /// Response with several data lines, like the `200` ones.
     pub fn list<S: AsRef<str>>(status: &str, lines: &[S]) -> Reply {
         let mut text = format!("{status}\r\n");
         for line in lines {
@@ -56,7 +56,7 @@ impl Reply {
         }
     }
 
-    /// No contestar nunca.
+    /// Never answer.
     pub fn none() -> Reply {
         Reply {
             text: None,
@@ -64,8 +64,8 @@ impl Reply {
         }
     }
 
-    /// Contestar después de una espera. Las respuestas a otros comandos pueden
-    /// salir antes, igual que en CasparCG.
+    /// Answer after a delay. Responses to other commands may go out
+    /// first, as in CasparCG.
     pub fn after(mut self, delay: Duration) -> Reply {
         self.delay = delay;
         self
@@ -93,7 +93,7 @@ struct Shared {
     control: broadcast::Sender<Control>,
 }
 
-/// Servidor AMCP simulado. Se detiene al soltarlo.
+/// Simulated AMCP server. It stops when dropped.
 pub struct MockServer {
     addr: SocketAddr,
     shared: Arc<Shared>,
@@ -101,13 +101,13 @@ pub struct MockServer {
 }
 
 impl MockServer {
-    /// Parte en un puerto libre de `127.0.0.1`.
+    /// Starts on a free port of `127.0.0.1`.
     pub async fn start() -> MockServer {
-        Self::start_on(0).await.expect("no se pudo abrir un puerto local")
+        Self::start_on(0).await.expect("could not open a local port")
     }
 
-    /// Parte en un puerto dado. Sirve para volver a levantar el servidor en el
-    /// mismo puerto después de [`MockServer::stop`].
+    /// Starts on a given port. Useful for bringing the server back up on the
+    /// same port after [`MockServer::stop`].
     pub async fn start_on(port: u16) -> std::io::Result<MockServer> {
         let listener = TcpListener::bind(("127.0.0.1", port)).await?;
         let addr = listener.local_addr()?;
@@ -136,8 +136,8 @@ impl MockServer {
         self.addr.port()
     }
 
-    /// Fija la respuesta para los comandos que empiezan con `prefix`, sin
-    /// distinguir mayúsculas. La regla más reciente gana.
+    /// Sets the response for commands starting with `prefix`,
+    /// case-insensitively. The most recent rule wins.
     pub fn on(&self, prefix: &str, reply: Reply) {
         self.shared
             .state
@@ -147,7 +147,7 @@ impl MockServer {
             .push((prefix.to_ascii_uppercase(), reply));
     }
 
-    /// Los comandos recibidos hasta ahora, sin el prefijo `REQ` y sin los `PING`.
+    /// The commands received so far, without the `REQ` prefix and without the `PING`s.
     pub fn received(&self) -> Vec<String> {
         self.shared.state.lock().unwrap().received.clone()
     }
@@ -156,43 +156,43 @@ impl MockServer {
         self.shared.state.lock().unwrap().received.clear();
     }
 
-    /// Con `false`, deja de responder `PING`, como un servidor colgado.
+    /// With `false`, it stops answering `PING`, like a hung server.
     pub fn set_answer_ping(&self, answer: bool) {
         self.shared.state.lock().unwrap().answer_ping = answer;
     }
 
-    /// Parte cada respuesta en trozos de `size` bytes, para probar la lectura de
-    /// respuestas fragmentadas. Con 0 se mandan enteras.
+    /// Splits each response into chunks of `size` bytes, to test the reading of
+    /// fragmented responses. With 0 they are sent whole.
     pub fn set_chunk_size(&self, size: usize) {
         self.shared.state.lock().unwrap().chunk_size = size;
     }
 
-    /// Cambia el texto que responde a `VERSION`.
+    /// Changes the text answered to `VERSION`.
     pub fn set_version(&self, version: &str) {
         self.shared.state.lock().unwrap().version = version.to_owned();
     }
 
-    /// Conexiones abiertas en este momento.
+    /// Connections open right now.
     pub fn connection_count(&self) -> usize {
         self.shared.state.lock().unwrap().connections
     }
 
-    /// Conexiones aceptadas desde que partió.
+    /// Connections accepted since it started.
     pub fn total_connections(&self) -> usize {
         self.shared.state.lock().unwrap().total_connections
     }
 
-    /// Corta todas las conexiones abiertas. El servidor sigue aceptando nuevas.
+    /// Drops all open connections. The server keeps accepting new ones.
     pub fn disconnect_clients(&self) {
         let _ = self.shared.control.send(Control::Kick);
     }
 
-    /// Manda bytes tal cual a todos los clientes conectados.
+    /// Sends bytes as they are to every connected client.
     pub fn push(&self, bytes: impl Into<Vec<u8>>) {
         let _ = self.shared.control.send(Control::Push(bytes.into()));
     }
 
-    /// Detiene el servidor y corta las conexiones. Devuelve el puerto que usaba.
+    /// Stops the server and drops the connections. Returns the port it was using.
     pub async fn stop(mut self) -> u16 {
         let port = self.addr.port();
         self.accept.abort();
@@ -337,12 +337,12 @@ async fn write_chunked(writer: &Arc<tokio::sync::Mutex<OwnedWriteHalf>>, bytes: 
             return;
         }
         let _ = writer.flush().await;
-        // Da tiempo a que cada trozo salga en su propio paquete.
+        // Gives each chunk time to go out in its own packet.
         tokio::time::sleep(Duration::from_millis(1)).await;
     }
 }
 
-/// Respuestas por defecto, con la forma que tienen en un CasparCG 2.5.1.
+/// Default responses, in the shape they have on a CasparCG 2.5.1.
 fn default_reply(command: &str, original_line: &str, version: &str) -> Reply {
     let upper = command.to_ascii_uppercase();
     let mut words = upper.split_whitespace();

@@ -1,33 +1,33 @@
 # Overtime
 
-Sistema de playout para televisión comunitaria sobre CasparCG Server. Este
-repositorio contiene el código. La documentación del proyecto (dirección,
-producto, arquitectura, decisiones y bitácora) vive en la bóveda de Obsidian
-`Proyecto Overtime`.
+A playout system for community television built on CasparCG Server. This
+repository holds the code. The project documentation (direction, product,
+architecture, decisions and log) lives in the `Proyecto Overtime` Obsidian
+vault, in Spanish.
 
-## Qué hay hoy
+## What is here today
 
-| Carpeta | Qué es | Estado |
+| Folder | What it is | Status |
 | --- | --- | --- |
-| `crates/amcp-client` | Biblioteca en Rust para hablar con CasparCG por AMCP. Reimplementación de `casparcg-connection`. No tiene nada propio de Overtime | Etapas 1 y 2 de siete, ver su README |
-| `tools/cargo.sh` | Ejecuta `cargo` dentro de un contenedor, para no depender de tener Rust instalado | |
-| `tools/casparcg-test` | Levanta un CasparCG 2.5.1 de pruebas en un contenedor | |
+| `crates/amcp-client` | Rust library to talk to CasparCG over AMCP. A reimplementation of `casparcg-connection`. Nothing in it is specific to Overtime | Stages 1 to 3 of seven, see its README |
+| `tools/cargo.sh` | Runs `cargo` inside a container, so Rust does not have to be installed | |
+| `tools/casparcg-test` | Starts a test CasparCG 2.5.1 in a container | |
 
-El orquestador de Overtime todavía no existe. Irá como otro paquete dentro de `crates/`.
+The Overtime orchestrator does not exist yet. It will be another package inside `crates/`.
 
-## Compilar y probar
+## Building and testing
 
-Con Rust instalado se usa `cargo` directo. Sin Rust, `tools/cargo.sh` hace lo
-mismo dentro del contenedor oficial de Rust con podman:
+With Rust installed, use `cargo` directly. Without Rust, `tools/cargo.sh` does
+the same inside the official Rust container with podman:
 
 ```bash
 tools/cargo.sh test
 ```
 
-Eso corre las pruebas que no necesitan un servidor: las del protocolo, las de
-los comandos y las del cliente contra un servidor AMCP simulado.
+That runs the tests that need no server: the protocol, the commands, the OSC
+reader and state, and the client against a simulated AMCP server.
 
-Las pruebas contra un CasparCG real se piden aparte:
+The tests against a real CasparCG are requested separately:
 
 ```bash
 tools/casparcg-test/casparcg-test.sh start
@@ -37,9 +37,9 @@ tools/casparcg-test/casparcg-test.sh start
 AMCP_TEST_HOST=127.0.0.1 AMCP_TEST_PORT=5251 tools/cargo.sh test --test real_casparcg -- --ignored
 ```
 
-Las del estado por OSC tienen que correr dentro de la red del contenedor de
-CasparCG, porque CasparCG manda el OSC a la dirección desde la que ve llegar la
-conexión AMCP. Ahí el puerto de AMCP es el 5250:
+The OSC state tests have to run inside the network of the CasparCG container,
+because CasparCG sends OSC to the address it sees the AMCP connection coming
+from. In there the AMCP port is 5250:
 
 ```bash
 CARGO_NETWORK=container:amcp-client-test AMCP_TEST_HOST=127.0.0.1 AMCP_TEST_PORT=5250 tools/cargo.sh test --test real_osc -- --ignored
@@ -49,13 +49,14 @@ CARGO_NETWORK=container:amcp-client-test AMCP_TEST_HOST=127.0.0.1 AMCP_TEST_PORT
 tools/casparcg-test/casparcg-test.sh stop
 ```
 
-Esas pruebas reproducen, detienen y limpian los canales 1 y 2 del servidor al
-que apuntan. Nunca deben apuntar al CasparCG que emite el canal.
+Those tests play, stop and clear channels 1 and 2 of the server they point at.
+They must never point at the CasparCG that is on air.
 
-## Convenciones
+## Conventions
 
-- El código y sus comentarios están en español. Los nombres de tipos y
-  funciones están en inglés, como el protocolo y el ecosistema de Rust.
-- `cargo fmt` y `cargo clippy --all-targets --all-features -- -D warnings` pasan limpios.
-- Todo lo que puede fallar al aire se prueba antes de darse por hecho. Lo que no
-  se probó contra un CasparCG real se declara como no probado.
+- Everything in the code is in English: identifiers, comments, documentation,
+  messages, test names and commit messages. The project is meant for open
+  collaboration.
+- `cargo fmt` and `cargo clippy --all-targets --all-features -- -D warnings` pass clean.
+- Anything that can fail on air is tested before it is taken as done. What was
+  not tested against a real CasparCG is declared as untested.

@@ -1,4 +1,4 @@
-//! Receptor UDP de los paquetes OSC que manda CasparCG.
+//! UDP receiver for the OSC packets CasparCG sends.
 
 use std::io;
 use std::net::SocketAddr;
@@ -7,42 +7,42 @@ use tokio::net::{ToSocketAddrs, UdpSocket};
 
 use super::codec::{OscError, OscPacket, decode};
 
-/// El tamaño máximo de un datagrama UDP. CasparCG arma paquetes de unos 2 KiB, pero
-/// un solo mensaje largo puede pasarse de eso.
+/// The maximum size of a UDP datagram. CasparCG builds packets of about 2 KiB, but
+/// a single long message can exceed that.
 const MAX_DATAGRAM: usize = 65_536;
 
-/// Un paquete OSC recibido, con la dirección de quien lo mandó.
+/// A received OSC packet, with the address of whoever sent it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Received {
     pub from: SocketAddr,
     pub packet: OscPacket,
 }
 
-/// Lo que puede salir mal al recibir.
+/// What can go wrong when receiving.
 #[derive(Debug)]
 pub enum ReceiveError {
-    /// Falló el socket.
+    /// The socket failed.
     Io(io::Error),
-    /// Llegó un datagrama que no es OSC válido. El receptor sigue sirviendo.
+    /// A datagram arrived that is not valid OSC. The receiver keeps working.
     Malformed { from: SocketAddr, error: OscError },
 }
 
 impl std::fmt::Display for ReceiveError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            ReceiveError::Io(error) => write!(f, "error del socket OSC: {error}"),
-            ReceiveError::Malformed { from, error } => write!(f, "datagrama inválido desde {from}: {error}"),
+            ReceiveError::Io(error) => write!(f, "OSC socket error: {error}"),
+            ReceiveError::Malformed { from, error } => write!(f, "invalid datagram from {from}: {error}"),
         }
     }
 }
 
 impl std::error::Error for ReceiveError {}
 
-/// Escucha en un puerto UDP y entrega los paquetes OSC que llegan.
+/// Listens on a UDP port and returns the OSC packets that arrive.
 ///
-/// Para que CasparCG mande su estado a este puerto hay dos caminos: el comando
-/// `OSC SUBSCRIBE <puerto>` por AMCP ([`crate::command::OscSubscribe`]), que dura lo que
-/// dure esa conexión AMCP, o un `predefined-client` en la configuración del servidor.
+/// There are two ways to make CasparCG send its state to this port: the AMCP command
+/// `OSC SUBSCRIBE <port>` ([`crate::command::OscSubscribe`]), which lasts as long as
+/// that AMCP connection, or a `predefined-client` in the server configuration.
 #[derive(Debug)]
 pub struct OscReceiver {
     socket: UdpSocket,
@@ -50,7 +50,7 @@ pub struct OscReceiver {
 }
 
 impl OscReceiver {
-    /// Abre el puerto. Con puerto `0` el sistema elige uno libre; ver [`OscReceiver::local_addr`].
+    /// Opens the port. With port `0` the system picks a free one; see [`OscReceiver::local_addr`].
     pub async fn bind(addr: impl ToSocketAddrs) -> io::Result<Self> {
         let socket = UdpSocket::bind(addr).await?;
         Ok(OscReceiver {
@@ -63,12 +63,12 @@ impl OscReceiver {
         self.socket.local_addr()
     }
 
-    /// El puerto en que escucha, que es el que hay que pasar a `OSC SUBSCRIBE`.
+    /// The port it listens on, which is the one to pass to `OSC SUBSCRIBE`.
     pub fn port(&self) -> io::Result<u16> {
         Ok(self.local_addr()?.port())
     }
 
-    /// Espera el próximo paquete. Se puede cancelar sin perder datos.
+    /// Waits for the next packet. It can be cancelled without losing data.
     pub async fn recv(&mut self) -> Result<Received, ReceiveError> {
         let (len, from) = self
             .socket

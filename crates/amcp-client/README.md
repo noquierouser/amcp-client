@@ -1,10 +1,10 @@
 # amcp-client
 
-Cliente AMCP asíncrono para [CasparCG Server](https://github.com/CasparCG/server), en Rust.
+Asynchronous AMCP client for [CasparCG Server](https://github.com/CasparCG/server), in Rust.
 
-Es una reimplementación de
+It is a reimplementation of
 [`casparcg-connection`](https://github.com/SuperFlyTV/casparcg-connection) 7.0.0
-de SuperFly.tv. No es una biblioteca oficial de CasparCG ni de SuperFly.tv.
+by SuperFly.tv. It is not an official library of CasparCG or SuperFly.tv.
 
 ```rust
 use amcp_client::{Client, Options};
@@ -15,55 +15,56 @@ let client = Client::new(Options::new("127.0.0.1", 5250));
 client.wait_connected(Duration::from_secs(10)).await?;
 
 client.execute(Play::new(1, 10).clip("AMB")).await?;
-client.execute(Loadbg::new(1, 10, "SIGUIENTE").auto(true)).await?;
+client.execute(Loadbg::new(1, 10, "NEXT").auto(true)).await?;
 ```
 
-## Estado
+## Status
 
-Se hace por etapas, primero para CasparCG 2.5 y después hacia versiones anteriores.
+It is being built in stages, for CasparCG 2.5 first and then back towards older versions.
 
-| Etapa | Contenido | Estado |
+| Stage | Contents | Status |
 | --- | --- | --- |
-| 1. Base | Conexión, reconexión, lectura de respuestas, emparejamiento por `REQ`/`RES`, tiempos de espera, vigilancia por `PING`, servidor simulado | Hecha |
-| 2. Comandos del núcleo | `PLAY`, `LOADBG`, `LOAD`, `PAUSE`, `RESUME`, `STOP`, `CLEAR`, `CALL`, `INFO` (lista, canal y capa), `CINF`, `CLS`, `VERSION`, `PING`, `OSC SUBSCRIBE` y `OSC UNSUBSCRIBE`, comando libre | Hecha |
-| 3. Estado por OSC | Lector de paquetes OSC, receptor UDP y la última foto de cada canal (módulo `osc`) | Hecha |
-| 4. `MIXER` de volumen y opacidad, `CG`, `[HTML]`, `route://`, `DECKLINK`, lotes, `ADD` y `REMOVE` | | Pendiente |
-| 5. El resto de los comandos | | Pendiente |
-| 6. Versiones anteriores a 2.5 | | Pendiente |
-| 7. Publicación | | Pendiente |
+| 1. Base | Connection, reconnection, response reading, `REQ`/`RES` matching, timeouts, `PING` watchdog, simulated server | Done |
+| 2. Core commands | `PLAY`, `LOADBG`, `LOAD`, `PAUSE`, `RESUME`, `STOP`, `CLEAR`, `CALL`, `INFO` (list, channel and layer), `CINF`, `CLS`, `VERSION`, `PING`, `OSC SUBSCRIBE` and `OSC UNSUBSCRIBE`, custom command | Done |
+| 3. State over OSC | OSC packet reader, UDP receiver and the latest snapshot of each channel (`osc` module) | Done |
+| 4. Volume and opacity `MIXER`, `CG`, `[HTML]`, `route://`, `DECKLINK`, batches, `ADD` and `REMOVE` | | Pending |
+| 5. The rest of the commands | | Pending |
+| 6. Versions before 2.5 | | Pending |
+| 7. Publishing | | Pending |
 
-### Qué está probado y contra qué
+### What is tested, and against what
 
-- **Sin servidor:** el decodificador de respuestas, el texto de cada comando y la
-  lectura de cada respuesta. Incluye los casos de las pruebas del original que
-  corresponden a estas dos etapas.
-- **Contra el servidor simulado:** emparejamiento de respuestas en desorden,
-  tiempos de espera, respuestas fragmentadas, corte de conexión, reconexión,
-  caída por falta de `PONG`, cambio de servidor y detección de versión.
-- **Contra CasparCG Server 2.5.1 real** (con el escáner de medios 1.4.0, en
-  contenedor, dos canales 720p25 sin salidas): todos los comandos de la etapa 2,
-  sus errores, 60 comandos simultáneos y la reconexión al reiniciar el servidor.
-  Del estado por OSC: que llega en cada cuadro tras `OSC SUBSCRIBE`, que sigue
-  la reproducción, la pausa, la detención, el relevo de `LOADBG AUTO`, una
-  transición y `CLEAR`, que coincide con `INFO`, que un canal con doce capas
-  llega repartido en varios paquetes sin perder nada, y que el envío se corta
-  con `OSC UNSUBSCRIBE` o al cerrar la conexión AMCP.
+- **Without a server:** the response decoder, the text of each command, the
+  parsing of each response, the OSC reader and the OSC state. Includes the
+  cases from the original's tests that belong to these stages.
+- **Against the simulated server:** matching of out-of-order responses,
+  timeouts, fragmented responses, dropped connections, reconnection, going down
+  for lack of `PONG`, switching servers and version detection.
+- **Against a real CasparCG Server 2.5.1** (with media scanner 1.4.0, in a
+  container, two 720p25 channels with no consumers): every stage 2 command,
+  their errors, 60 simultaneous commands and reconnection when the server
+  restarts. For the OSC state: that it arrives on every frame after
+  `OSC SUBSCRIBE`, that it follows playback, pause, stop, the `LOADBG AUTO`
+  takeover, a transition and `CLEAR`, that it agrees with `INFO`, that a channel
+  with twelve layers arrives split across several packets without losing
+  anything, and that sending stops with `OSC UNSUBSCRIBE` or when the AMCP
+  connection closes.
 
-No está probado contra un servidor real:
+Not tested against a real server:
 
-- Ninguna versión de CasparCG distinta de 2.5.1. La forma de 2.1 para `PLAY`,
-  `LOADBG` y `LOAD` está portada del original, sin servidor 2.1 donde probarla.
-- La transición `STING`: solo se prueba el texto que se manda.
-- El código `504` de cola llena: solo con el servidor simulado.
-- El OSC con salidas configuradas (el servidor de pruebas no tiene, así que no
-  se vieron las rutas de audio ni de salidas), ni con productores que no sean
-  archivos de video e imágenes fijas.
-- El OSC por la vía de `predefined-client` en la configuración del servidor.
+- Any CasparCG version other than 2.5.1. The 2.1 form of `PLAY`, `LOADBG` and
+  `LOAD` is ported from the original, with no 2.1 server to test it on.
+- The `STING` transition: only the text that is sent is tested.
+- The `504` queue-overflow code: only with the simulated server.
+- OSC with consumers configured (the test server has none, so the audio and
+  consumer paths were never seen), or with producers other than video files
+  and stills.
+- OSC through a `predefined-client` in the server configuration.
 
-## Estado por OSC
+## State over OSC
 
-CasparCG publica por OSC el estado completo de cada canal en cada cuadro. El
-módulo `osc` lo recibe y mantiene la última foto:
+CasparCG publishes the full state of each channel over OSC on every frame. The
+`osc` module receives it and keeps the latest snapshot:
 
 ```rust
 use amcp_client::command::OscSubscribe;
@@ -78,52 +79,54 @@ loop {
     state.apply(&received.packet);
     if let Some(channel) = state.channel(1) {
         let foreground = channel.layer(10).foreground();
-        println!("{:?}, faltan {:?} s", foreground.file_name(), foreground.remaining());
+        println!("{:?}: {:?} s left", foreground.file_name(), foreground.remaining());
     }
 }
 ```
 
-Cosas que conviene saber:
+Things worth knowing:
 
-- CasparCG manda el OSC a la dirección desde la que ve llegar la conexión AMCP.
-  Si hay una traducción de direcciones entre medio (por ejemplo, CasparCG en un
-  contenedor con el puerto publicado), el OSC no llega.
-- La suscripción dura lo que dure la conexión AMCP. Tras una reconexión hay que
-  mandar `OSC SUBSCRIBE` otra vez; la biblioteca no lo hace sola.
-- Lo que desaparece (una capa limpiada) se retira del estado un cuadro después,
-  porque el estado de un canal puede venir repartido en varios paquetes.
-- El lector de OSC es propio, hecho a partir de la especificación pública de
-  OSC 1.0, sin dependencias nuevas. `casparcg-connection` no trae nada de OSC.
+- CasparCG sends OSC to the address it sees the AMCP connection coming from.
+  If there is address translation in between (for example, CasparCG in a
+  container with a published port), OSC does not arrive.
+- The subscription lasts as long as the AMCP connection. After a reconnection
+  `OSC SUBSCRIBE` has to be sent again; the library does not do it by itself.
+- What disappears (a cleared layer) is removed from the state one frame later,
+  because the state of a channel can come split across several packets.
+- The OSC reader is the library's own, written from the public OSC 1.0
+  specification, with no new dependencies. `casparcg-connection` has no OSC.
 
-El ejemplo `osc_dump` muestra lo que llega: `cargo run --example osc_dump -- 127.0.0.1 5250`.
+The `osc_dump` example prints what arrives: `cargo run --example osc_dump -- 127.0.0.1 5250`.
 
-## Diferencias con casparcg-connection
+## Differences from casparcg-connection
 
-Deliberadas, para un programa que emite las 24 horas:
+Deliberate, for a program that is on air around the clock:
 
-- **Un error de CasparCG es un error.** Una respuesta 4xx o 5xx llega como
-  `Error::Command`, no como una respuesta que hay que revisar.
-- **No guarda comandos sin conexión.** Si no hay conexión, el comando falla de
-  inmediato con `Error::NotConnected`. El original los deja en cola y los manda
-  al reconectar, y un `PLAY` atrasado puede salir al aire a destiempo.
-- **Tiempo de espera exacto por comando.** El original revisa cada cierto tiempo
-  y puede tardar hasta el doble.
-- **Escapa comillas y barras invertidas** en nombres de clip y filtros. El
-  original manda el texto tal cual.
-- **`PING` es un comando público** y mide el tiempo de respuesta. CasparCG repite
-  lo que se le manda después de `PING`, y eso permite reconocer cada respuesta.
-- **Lee más respuestas reales:** estados que no terminan en `OK`, `ERROR` o
-  `FAILED` (`504 QUEUE OVERFLOW`, `403 OSC SUBSCRIBE BAD PORT`), formatos de
-  canal como `PAL` y canales de dos cifras en `INFO`, y un `INFO` de canal sin
-  `<mixer>`.
-- **Un comando genérico** en vez de un método por comando:
+- **A CasparCG error is an error.** A 4xx or 5xx response arrives as
+  `Error::Command`, not as a response that has to be inspected.
+- **It does not keep commands while disconnected.** With no connection, the
+  command fails immediately with `Error::NotConnected`. The original queues
+  them and sends them on reconnecting, and a late `PLAY` could go to air at the
+  wrong time.
+- **Exact timeout per command.** The original checks every so often and can
+  take up to twice as long.
+- **It escapes quotes and backslashes** in clip names and filters. The original
+  sends the text as it is.
+- **`PING` is a public command** and measures the response time. CasparCG
+  echoes whatever is sent after `PING`, which makes each response recognisable.
+- **It reads more real responses:** statuses that do not end in `OK`, `ERROR`
+  or `FAILED` (`504 QUEUE OVERFLOW`, `403 OSC SUBSCRIBE BAD PORT`), channel
+  formats like `PAL` and two-digit channels in `INFO`, and a channel `INFO`
+  with no `<mixer>`.
+- **One generic command call** instead of a method per command:
   `client.execute(Play::new(1, 10))`.
 
-Agregados que CasparCG 2.5 tiene y el original no: `OSC SUBSCRIBE` y
-`OSC UNSUBSCRIBE`, los parámetros `OUT` y `SEEKABLE`, las transiciones `FADECUT`,
-`CUTFADE` y `VFADE`, las direcciones `UP` y `DOWN`, y el código `504`.
+Additions CasparCG 2.5 has and the original lacks: `OSC SUBSCRIBE` and
+`OSC UNSUBSCRIBE`, the `OUT` and `SEEKABLE` parameters, the `FADECUT`,
+`CUTFADE` and `VFADE` transitions, the `UP` and `DOWN` directions, and the
+`504` code.
 
-## Licencia
+## License
 
-MIT. Incluye el aviso de derechos de `casparcg-connection`, de la que es una
-obra derivada. Ver `LICENSE`.
+MIT. It includes the copyright notice of `casparcg-connection`, of which it is
+a derivative work. See `LICENSE`.

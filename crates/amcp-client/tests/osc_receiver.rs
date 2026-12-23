@@ -1,4 +1,4 @@
-//! El receptor OSC contra un emisor simulado, por la red local del equipo.
+//! The OSC receiver against a simulated sender, over the local loopback.
 
 use std::time::Duration;
 
@@ -20,7 +20,7 @@ async fn pair() -> (OscReceiver, UdpSocket) {
 }
 
 #[tokio::test]
-async fn recibe_un_lote_y_dice_quien_lo_mando() {
+async fn receives_a_bundle_and_tells_who_sent_it() {
     let (mut receiver, sender) = pair().await;
     assert_ne!(receiver.port().unwrap(), 0);
     let messages = vec![
@@ -39,9 +39,9 @@ async fn recibe_un_lote_y_dice_quien_lo_mando() {
 }
 
 #[tokio::test]
-async fn un_datagrama_invalido_no_bota_el_receptor() {
+async fn an_invalid_datagram_does_not_bring_the_receiver_down() {
     let (mut receiver, sender) = pair().await;
-    sender.send(b"esto no es OSC").await.unwrap();
+    sender.send(b"this is not OSC").await.unwrap();
     sender
         .send(&encode::message(&msg("/ok", vec![OscValue::Bool(true)])))
         .await
@@ -49,15 +49,15 @@ async fn un_datagrama_invalido_no_bota_el_receptor() {
 
     match receiver.recv().await {
         Err(ReceiveError::Malformed { from, .. }) => assert_eq!(from, sender.local_addr().unwrap()),
-        other => panic!("se esperaba un datagrama inválido, llegó {other:?}"),
+        other => panic!("expected an invalid datagram, got {other:?}"),
     }
     let received = receiver.recv().await.unwrap();
     assert_eq!(received.packet.messages, vec![msg("/ok", vec![OscValue::Bool(true)])]);
 }
 
 #[tokio::test]
-async fn recibe_un_datagrama_grande() {
-    // Un solo mensaje bastante mayor que los 2 KiB con que CasparCG corta sus paquetes.
+async fn receives_a_large_datagram() {
+    // A single message well above the 2 KiB at which CasparCG cuts its packets.
     let (mut receiver, sender) = pair().await;
     let long = "x".repeat(30_000);
     let message = msg(
@@ -73,7 +73,7 @@ async fn recibe_un_datagrama_grande() {
 }
 
 #[tokio::test]
-async fn receptor_y_estado_juntos_siguen_una_reproduccion() {
+async fn receiver_and_state_together_follow_a_playback() {
     let (mut receiver, sender) = pair().await;
     let mut state = OscState::new();
     let prefix = "/channel/1/stage/layer/10/foreground";
@@ -97,23 +97,23 @@ async fn receptor_y_estado_juntos_siguen_una_reproduccion() {
         let foreground = state.channel(1).unwrap().layer(10).foreground();
         match frame {
             0..40 => assert_eq!(foreground.time().map(|t| t.0), Some(f64::from(position))),
-            // El primer cuadro sin la capa todavía la conserva.
+            // The first frame without the layer still keeps it.
             40 => assert!(!foreground.is_empty()),
-            _ => assert!(foreground.is_empty(), "la capa sigue en el cuadro {frame}"),
+            _ => assert!(foreground.is_empty(), "the layer is still there at frame {frame}"),
         }
     }
 }
 
 #[tokio::test]
-async fn recv_se_puede_cancelar_sin_perder_paquetes() {
+async fn recv_can_be_cancelled_without_losing_packets() {
     let (mut receiver, sender) = pair().await;
     assert!(
         tokio::time::timeout(Duration::from_millis(50), receiver.recv())
             .await
             .is_err()
     );
-    sender.send(&encode::message(&msg("/uno", vec![]))).await.unwrap();
-    sender.send(&encode::message(&msg("/dos", vec![]))).await.unwrap();
-    assert_eq!(receiver.recv().await.unwrap().packet.messages[0].address, "/uno");
-    assert_eq!(receiver.recv().await.unwrap().packet.messages[0].address, "/dos");
+    sender.send(&encode::message(&msg("/one", vec![]))).await.unwrap();
+    sender.send(&encode::message(&msg("/two", vec![]))).await.unwrap();
+    assert_eq!(receiver.recv().await.unwrap().packet.messages[0].address, "/one");
+    assert_eq!(receiver.recv().await.unwrap().packet.messages[0].address, "/two");
 }
