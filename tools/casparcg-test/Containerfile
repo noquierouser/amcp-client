@@ -1,0 +1,34 @@
+# Test image for amcp-client: CasparCG Server 2.5.1 and media scanner 1.4.0 on Ubuntu 24.04.
+# Headless: Xvfb and Mesa's software renderer give CasparCG the OpenGL context it needs,
+# so it runs on any Linux host without a GPU. Build it with `casparcg-test.sh build`.
+FROM docker.io/library/ubuntu:24.04
+
+ARG SERVER_URL=https://github.com/CasparCG/server/releases/download/v2.5.1-stable
+ARG SERVER_DEB=casparcg-server-2.5_2.5.1.stable-noble1_amd64.deb
+ARG CEF_DEB=casparcg-cef-142_142.0.17.g60aac24+2-noble1_amd64.deb
+ARG SCANNER_URL=https://github.com/CasparCG/media-scanner/releases/download/v1.4.0
+ARG SCANNER_TGZ=casparcg-scanner-v1.4.0-linux-x64.tar.gz
+
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates curl xvfb xauth \
+      libgl1-mesa-dri libegl-mesa0 ffmpeg procps tini \
+ && curl -fsSL -o /tmp/server.deb "${SERVER_URL}/${SERVER_DEB}" \
+ && curl -fsSL -o /tmp/cef.deb "${SERVER_URL}/${CEF_DEB}" \
+ && apt-get install -y --no-install-recommends /tmp/cef.deb /tmp/server.deb \
+ && mkdir -p /opt/scanner \
+ && curl -fsSL "${SCANNER_URL}/${SCANNER_TGZ}" | tar -xz -C /opt/scanner \
+ && chmod +x /opt/scanner/casparcg-scanner-* \
+ && ln -s /opt/scanner/casparcg-scanner-* /usr/local/bin/casparcg-scanner \
+ && rm -rf /tmp/*.deb /var/lib/apt/lists/*
+
+# A UTF-8 locale: without it CasparCG fails on any file name that is not ASCII.
+ENV LANG=C.UTF-8 LC_ALL=C.UTF-8
+
+WORKDIR /casparcg
+COPY casparcg.config /casparcg/casparcg.config
+COPY entrypoint.sh /usr/local/bin/entrypoint.sh
+RUN chmod +x /usr/local/bin/entrypoint.sh && mkdir -p media log data template
+
+EXPOSE 5250
+ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/entrypoint.sh"]

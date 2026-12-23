@@ -13,6 +13,6 @@ IMAGE=${RUST_IMAGE:-docker.io/library/rust:slim}
 # CasparCG container uses, and relabelling them takes them away from it.
 exec podman run --rm --network "${CARGO_NETWORK:-host}" --security-opt label=disable \
   -v "$ROOT":/work -w /work \
-  -v overtime-cargo-registry:/usr/local/cargo/registry \
+  -v amcp-client-cargo-registry:/usr/local/cargo/registry \
   -e AMCP_TEST_HOST -e AMCP_TEST_PORT -e CARGO_TERM_COLOR \
   "$IMAGE" cargo "$@"

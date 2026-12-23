@@ -41,8 +41,17 @@ async fn connect() -> Client {
         .wait_connected(Duration::from_secs(10))
         .await
         .expect("could not connect to the test CasparCG");
-    client.execute(Clear::channel(1)).await.unwrap();
-    client.execute(Clear::channel(2)).await.unwrap();
+    // `INFO` lags a few frames behind `CLEAR`: wait until the channels really look empty,
+    // so a test never reads what the previous one left behind.
+    for channel in [1, 2] {
+        client.execute(Clear::channel(channel)).await.unwrap();
+        eventually(
+            "the channel is empty",
+            || async { client.execute(InfoChannel::new(channel)).await.unwrap() },
+            |info| info.layers.is_empty(),
+        )
+        .await;
+    }
     client
 }
 

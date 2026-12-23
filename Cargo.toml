@@ -1,7 +1,23 @@
-[workspace]
-resolver = "3"
-members = ["crates/*"]
-
-[workspace.package]
+[package]
+name = "amcp-client"
+version = "0.1.0"
 edition = "2024"
 rust-version = "1.85"
+description = "Async AMCP client for CasparCG Server. A Rust port of casparcg-connection."
+license = "MIT"
+readme = "README.md"
+keywords = ["casparcg", "amcp", "broadcast", "playout"]
+categories = ["network-programming", "multimedia::video"]
+publish = false
+
+[features]
+# Simulated AMCP server, to test programs that use this library without a real CasparCG.
+mock-server = []
+
+[dependencies]
+roxmltree = "0.21"
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt", "sync", "time"] }
+
+[dev-dependencies]
+amcp-client = { path = ".", features = ["mock-server"] }
+tokio = { version = "1", features = ["rt-multi-thread", "test-util"] }

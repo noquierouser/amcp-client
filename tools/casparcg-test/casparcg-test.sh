@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Test CasparCG Server 2.5.1 for amcp-client, in a podman container.
+#   tools/casparcg-test/casparcg-test.sh build    builds the image (once; downloads CasparCG)
 #   tools/casparcg-test/casparcg-test.sh start    starts it (AMCP on 127.0.0.1:5251)
 #   tools/casparcg-test/casparcg-test.sh stop | restart | status | logs
 #
@@ -7,13 +8,12 @@
 # machine only. It has two 720p25 channels with no consumers and three test media files
 # generated with ffmpeg.
 #
-# It uses the image localhost/otl-casparcg:2.5.1, built in the Overtime Lite project
-# with `tools/casparcg/casparcg.sh build`. It carries CasparCG Server 2.5.1 and
-# media scanner 1.4.0 on Ubuntu 24.04.
+# The image carries CasparCG Server 2.5.1 and media scanner 1.4.0 on Ubuntu 24.04,
+# downloaded from the official CasparCG releases on GitHub. See the Containerfile.
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
-IMAGE=${CASPARCG_TEST_IMAGE:-localhost/otl-casparcg:2.5.1}
+IMAGE=${CASPARCG_TEST_IMAGE:-localhost/amcp-client-casparcg:2.5.1}
 NAME=amcp-client-test
 PORT=${AMCP_TEST_PORT:-5251}
 MEDIA=$ROOT/.cache/test-media
@@ -29,8 +29,10 @@ make_media() {
 }
 
 case "${1:-}" in
+  build)
+    podman build -t "$IMAGE" -f "$HERE/Containerfile" "$HERE" ;;
   start)
-    podman image exists "$IMAGE" || { echo "Image $IMAGE is missing. See the comment at the top of this file." >&2; exit 1; }
+    podman image exists "$IMAGE" || { echo "Image $IMAGE is missing. Build it with: $0 build" >&2; exit 1; }
     make_media
     mkdir -p "$LOGS"
     podman rm -f "$NAME" >/dev/null 2>&1 || true
@@ -56,5 +58,5 @@ case "${1:-}" in
   logs)
     podman logs -f "$NAME" ;;
   *)
-    sed -n '2,4p' "$0"; exit 2 ;;
+    sed -n '2,5p' "$0"; exit 2 ;;
 esac
