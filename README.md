@@ -47,8 +47,9 @@ It is being built in stages, for CasparCG 2.5 first and then back towards older 
   `OSC SUBSCRIBE`, that it follows playback, pause, stop, the `LOADBG AUTO`
   takeover, a transition and `CLEAR`, that it agrees with `INFO`, that a channel
   with twelve layers arrives split across several packets without losing
-  anything, and that sending stops with `OSC UNSUBSCRIBE` or when the AMCP
-  connection closes.
+  anything, that sending stops with `OSC UNSUBSCRIBE` or when the AMCP
+  connection closes, and that with `osc_subscribe` set it comes back by itself
+  after reconnecting.
 
 Not tested against a real server:
 
@@ -89,8 +90,10 @@ Things worth knowing:
 - CasparCG sends OSC to the address it sees the AMCP connection coming from.
   If there is address translation in between (for example, CasparCG in a
   container with a published port), OSC does not arrive.
-- The subscription lasts as long as the AMCP connection. After a reconnection
-  `OSC SUBSCRIBE` has to be sent again; the library does not do it by itself.
+- The subscription lasts as long as the AMCP connection, and CasparCG does not
+  restore it after a reconnection. Set `Options::osc_subscribe` to the port and
+  the client sends `OSC SUBSCRIBE` every time the connection becomes ready, so
+  the state keeps flowing by itself. It is off by default.
 - What disappears (a cleared layer) is removed from the state one frame later,
   because the state of a channel can come split across several packets.
 - The OSC reader is the library's own, written from the public OSC 1.0
@@ -166,6 +169,10 @@ tools/casparcg-test/casparcg-test.sh stop
 
 Those tests play, stop and clear channels 1 and 2 of the server they point at.
 They must never point at a CasparCG that is on air.
+
+They also need the server to themselves: anything else driving it at the same
+time makes them fail. To run a second, separate test server, set
+`CASPARCG_TEST_NAME` and `AMCP_TEST_PORT` when calling `casparcg-test.sh`.
 
 ## Conventions
 

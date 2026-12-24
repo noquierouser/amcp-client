@@ -14,10 +14,12 @@ set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
 IMAGE=${CASPARCG_TEST_IMAGE:-localhost/amcp-client-casparcg:2.5.1}
-NAME=amcp-client-test
+# Set CASPARCG_TEST_NAME and AMCP_TEST_PORT to run a second, separate server, for example
+# when another project is using this one for its own tests.
+NAME=${CASPARCG_TEST_NAME:-amcp-client-test}
 PORT=${AMCP_TEST_PORT:-5251}
 MEDIA=$ROOT/.cache/test-media
-LOGS=$ROOT/.cache/casparcg-log
+LOGS=$ROOT/.cache/casparcg-log-$NAME
 
 make_media() {
   mkdir -p "$MEDIA"

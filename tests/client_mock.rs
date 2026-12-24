@@ -23,6 +23,7 @@ fn options(port: u16) -> Options {
         reconnect_delay: 50 * MS,
         connect_timeout: 300 * MS,
         version: None,
+        osc_subscribe: None,
     }
 }
 
@@ -547,7 +548,7 @@ async fn unsupported_version_connects_with_the_default_family_and_warns() {
     server.set_version("2.0.7.e9fc25a Stable");
     let client = Client::new(options(server.port()));
     let mut events = client.events();
-    next_event(&mut events, "advertencia", |e| matches!(e, Event::Warning(_))).await;
+    next_event(&mut events, "warning", |e| matches!(e, Event::Warning(_))).await;
     let info = client.wait_connected(WAIT).await.unwrap();
     assert_eq!((info.version, info.detected), (Version::V23, false));
 }
@@ -558,7 +559,7 @@ async fn if_version_goes_unanswered_it_connects_anyway_and_warns() {
     server.on("VERSION", Reply::none());
     let client = Client::new(options(server.port()));
     let mut events = client.events();
-    next_event(&mut events, "advertencia", |e| matches!(e, Event::Warning(_))).await;
+    next_event(&mut events, "warning", |e| matches!(e, Event::Warning(_))).await;
     let info = client.wait_connected(WAIT).await.unwrap();
     assert_eq!(
         (info.version, info.detected, info.full_version.as_str()),
@@ -580,4 +581,108 @@ async fn an_unknown_line_is_reported_and_breaks_nothing() {
     // A response without an identifier has no owner either.
     next_event(&mut events, "unmatched response", |e| matches!(e, Event::Unmatched(_))).await;
     client.execute(Play::new(1, 10).clip("AMB")).await.unwrap();
+}
+
+#[tokio::test]
+async fn by_default_it_does_not_subscribe_to_osc() {
+    let server = MockServer::start().await;
+    let client = connected(&server).await;
+    client.execute(Play::new(1, 10).clip("AMB")).await.unwrap();
+    assert!(server.received().iter().all(|c| !c.starts_with("OSC")));
+}
+
+#[tokio::test]
+async fn with_the_option_it_subscribes_to_osc_before_reporting_ready() {
+    let server = MockServer::start().await;
+    // The answer is slow: the connection must not be ready before it arrives.
+    server.on("OSC SUBSCRIBE", Reply::status("202 OSC SUBSCRIBE OK").after(150 * MS));
+    let client = Client::new(Options {
+        osc_subscribe: Some(6250),
+        ..options(server.port())
+    });
+    wait_for("the subscription is sent", || {
+        server.received().contains(&"OSC SUBSCRIBE 6250".to_owned())
+    })
+    .await;
+    assert!(!client.is_connected(), "ready before the subscription was answered");
+    assert!(matches!(
+        client.execute(Play::new(1, 10).clip("AMB")).await,
+        Err(Error::NotConnected)
+    ));
+
+    client.wait_connected(WAIT).await.unwrap();
+    assert_eq!(server.received(), vec!["VERSION", "OSC SUBSCRIBE 6250"]);
+    client.execute(Play::new(1, 10).clip("AMB")).await.unwrap();
+}
+
+#[tokio::test]
+async fn with_the_option_it_subscribes_again_after_every_reconnection() {
+    let server = MockServer::start().await;
+    let client = Client::new(Options {
+        osc_subscribe: Some(6251),
+        ..options(server.port())
+    });
+    let mut events = client.events();
+    client.wait_connected(WAIT).await.unwrap();
+    let subscriptions = |server: &MockServer| server.received().iter().filter(|c| *c == "OSC SUBSCRIBE 6251").count();
+    assert_eq!(subscriptions(&server), 1);
+
+    for round in 2..=3 {
+        server.disconnect_clients();
+        next_event(&mut events, "disconnected", |e| matches!(e, Event::Disconnected(_))).await;
+        next_event(&mut events, "connected again", |e| matches!(e, Event::Connected(_))).await;
+        // By the time `Connected` is reported, the subscription is already in place.
+        assert_eq!(subscriptions(&server), round);
+    }
+    assert!(events.try_recv().is_err(), "a clean resubscription emits no warning");
+}
+
+#[tokio::test]
+async fn a_refused_osc_subscription_warns_and_still_connects() {
+    let server = MockServer::start().await;
+    server.on("OSC SUBSCRIBE", Reply::status("403 OSC SUBSCRIBE BAD PORT"));
+    let client = Client::new(Options {
+        osc_subscribe: Some(1),
+        ..options(server.port())
+    });
+    let mut events = client.events();
+    let warning = next_event(&mut events, "warning", |e| matches!(e, Event::Warning(_))).await;
+    assert_eq!(
+        warning,
+        Event::Warning("CasparCG refused the OSC subscription: 403 OSC SUBSCRIBE BAD PORT".into())
+    );
+    client.wait_connected(WAIT).await.unwrap();
+    client.execute(Play::new(1, 10).clip("AMB")).await.unwrap();
+}
+
+#[tokio::test]
+async fn an_unanswered_osc_subscription_warns_and_still_connects() {
+    let server = MockServer::start().await;
+    server.on("OSC SUBSCRIBE", Reply::none());
+    let client = Client::new(Options {
+        osc_subscribe: Some(6250),
+        ..options(server.port())
+    });
+    let mut events = client.events();
+    let warning = next_event(&mut events, "warning", |e| matches!(e, Event::Warning(_))).await;
+    assert_eq!(
+        warning,
+        Event::Warning("CasparCG did not answer OSC SUBSCRIBE in time".into())
+    );
+    let info = client.wait_connected(WAIT).await.unwrap();
+    assert!(info.detected);
+    client.execute(Play::new(1, 10).clip("AMB")).await.unwrap();
+}
+
+#[tokio::test]
+async fn it_subscribes_to_osc_even_without_the_watchdog_or_a_version_answer() {
+    let server = MockServer::start().await;
+    server.on("VERSION", Reply::none());
+    let client = Client::new(Options {
+        osc_subscribe: Some(6250),
+        ping_interval: None,
+        ..options(server.port())
+    });
+    client.wait_connected(WAIT).await.unwrap();
+    assert_eq!(server.received(), vec!["VERSION", "OSC SUBSCRIBE 6250"]);
 }

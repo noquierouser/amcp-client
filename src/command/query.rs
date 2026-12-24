@@ -323,7 +323,8 @@ impl Command for Cls {
 
 /// `OSC SUBSCRIBE`: asks CasparCG to send its state over OSC to this client's
 /// address, on the given UDP port. The subscription lasts as long as the AMCP
-/// connection: after reconnecting it has to be requested again.
+/// connection: after reconnecting it has to be requested again, which
+/// [`Options::osc_subscribe`](crate::Options::osc_subscribe) does automatically.
 ///
 /// Exists in CasparCG 2.5 and not in `casparcg-connection`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -39,6 +39,16 @@ pub struct Options {
     /// Forces the version family commands are built for. With `None` the one
     /// the server reports on connecting is used.
     pub version: Option<Version>,
+    /// UDP port to subscribe to the OSC state on, every time the connection becomes
+    /// ready. Defaults to `None`: nothing is requested.
+    ///
+    /// CasparCG drops an OSC subscription when the AMCP connection that asked for it
+    /// closes. With a port here the client sends `OSC SUBSCRIBE <port>` as the last
+    /// step of connecting, so the state keeps flowing after a reconnection without the
+    /// caller doing anything. The connection is reported as ready only after CasparCG
+    /// answered; if it refuses or does not answer, an [`Event::Warning`] is emitted and
+    /// the connection is still usable.
+    pub osc_subscribe: Option<u16>,
 }
 
 impl Default for Options {
@@ -52,6 +62,7 @@ impl Default for Options {
             reconnect_delay: Duration::from_secs(5),
             connect_timeout: Duration::from_secs(5),
             version: None,
+            osc_subscribe: None,
         }
     }
 }
@@ -324,6 +335,7 @@ enum SessionEnd {
 enum Stage {
     AwaitingPong,
     AwaitingVersion { id: String },
+    AwaitingOsc { id: String, version: Option<VersionInfo> },
     Ready,
 }
 
@@ -613,6 +625,29 @@ impl Actor {
                                                 _ => {}
                                             }
                                             handshake_deadline = None;
+                                            match self.options.osc_subscribe {
+                                                Some(port) => {
+                                                    let id = self.new_id();
+                                                    if let Err(error) = self.write(&mut writer, format!("REQ {id} OSC SUBSCRIBE {port}\r\n")).await {
+                                                        break 'session (SessionEnd::Lost, DisconnectReason::Io(error));
+                                                    }
+                                                    stage = Stage::AwaitingOsc { id, version };
+                                                    handshake_deadline = Some(Instant::now() + request_timeout);
+                                                }
+                                                None => self.ready(&mut stage, version),
+                                            }
+                                            continue;
+                                        }
+                                    }
+                                    if let Stage::AwaitingOsc { id, version } = &stage {
+                                        if response.req_id.as_deref() == Some(id.as_str()) {
+                                            if response.code >= 400 {
+                                                self.emit(Event::Warning(format!(
+                                                    "CasparCG refused the OSC subscription: {} {}", response.code, response.text
+                                                )));
+                                            }
+                                            let version = version.clone();
+                                            handshake_deadline = None;
                                             self.ready(&mut stage, version);
                                             continue;
                                         }
@@ -665,7 +700,23 @@ impl Actor {
                                 // It answers PING but not VERSION: carry on with the default version.
                                 Stage::AwaitingVersion { .. } => {
                                     self.emit(Event::Warning("CasparCG did not answer VERSION in time".to_owned()));
-                                    self.ready(&mut stage, None);
+                                    match self.options.osc_subscribe {
+                                        Some(port) => {
+                                            let id = self.new_id();
+                                            if let Err(error) = self.write(&mut writer, format!("REQ {id} OSC SUBSCRIBE {port}\r\n")).await {
+                                                break 'session (SessionEnd::Lost, DisconnectReason::Io(error));
+                                            }
+                                            stage = Stage::AwaitingOsc { id, version: None };
+                                            handshake_deadline = Some(now + request_timeout);
+                                        }
+                                        None => self.ready(&mut stage, None),
+                                    }
+                                }
+                                // It did not answer the OSC subscription: carry on without it.
+                                Stage::AwaitingOsc { ref version, .. } => {
+                                    self.emit(Event::Warning("CasparCG did not answer OSC SUBSCRIBE in time".to_owned()));
+                                    let version = version.clone();
+                                    self.ready(&mut stage, version);
                                 }
                                 Stage::Ready => {}
                             }

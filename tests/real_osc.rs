@@ -448,3 +448,56 @@ async fn a_loaded_channel_arrives_in_several_packets_and_does_not_flicker() {
         "{packets} packets for {tags} frames: the state did not come split"
     );
 }
+
+#[tokio::test]
+#[ignore = "needs a real CasparCG"]
+async fn with_the_option_the_subscription_comes_back_after_reconnecting() {
+    let _guard = SERVER.lock().await;
+    let host = std::env::var("AMCP_TEST_HOST").expect("AMCP_TEST_HOST is missing: these tests need a real CasparCG");
+    let amcp_port = std::env::var("AMCP_TEST_PORT")
+        .ok()
+        .and_then(|p| p.parse().ok())
+        .unwrap_or(5250);
+    let receiver = OscReceiver::bind("0.0.0.0:0").await.unwrap();
+    let port = receiver.port().unwrap();
+    let client = Client::new(Options {
+        osc_subscribe: Some(port),
+        ..Options::new(host, amcp_port)
+    });
+    let mut events = client.events();
+    client
+        .wait_connected(Duration::from_secs(10))
+        .await
+        .expect("could not connect to the test CasparCG");
+    let mut rig = Rig {
+        client,
+        receiver,
+        state: OscState::new(),
+        port,
+    };
+
+    // Nobody sent `OSC SUBSCRIBE` by hand, and the state is already arriving.
+    assert!(rig.listen(Duration::from_millis(500)).await > 10);
+
+    rig.client.disconnect();
+    rig.listen(Duration::from_millis(500)).await;
+    assert_eq!(
+        rig.listen(Duration::from_millis(700)).await,
+        0,
+        "OSC kept arriving without an AMCP connection"
+    );
+
+    rig.client.connect();
+    rig.client.wait_connected(Duration::from_secs(10)).await.unwrap();
+    assert!(
+        rig.listen(Duration::from_millis(500)).await > 10,
+        "OSC did not come back after reconnecting"
+    );
+    while let Ok(event) = events.try_recv() {
+        assert!(
+            !matches!(event, amcp_client::Event::Warning(_)),
+            "unexpected warning: {event:?}"
+        );
+    }
+    rig.client.execute(OscUnsubscribe::new(rig.port)).await.unwrap();
+}
