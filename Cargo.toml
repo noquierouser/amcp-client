@@ -6,9 +6,17 @@ rust-version = "1.85"
 description = "Async AMCP client for CasparCG Server. A Rust port of casparcg-connection."
 license = "MIT"
 readme = "README.md"
+repository = "https://github.com/noquierouser/amcp-client"
+documentation = "https://docs.rs/amcp-client"
 keywords = ["casparcg", "amcp", "broadcast", "playout"]
 categories = ["network-programming", "multimedia::video"]
+# Files the published crate does not need.
+exclude = ["/.cache", "/tools/casparcg-test/.cache"]
+# Not published yet. Remove this line to allow `cargo publish`.
 publish = false
+
+[package.metadata.docs.rs]
+all-features = true
 
 [features]
 # Simulated AMCP server, to test programs that use this library without a real CasparCG.

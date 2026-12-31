@@ -2,7 +2,8 @@
 //!
 //! A Rust reimplementation of
 //! [`casparcg-connection`](https://github.com/SuperFlyTV/casparcg-connection) by
-//! SuperFly.tv, built for CasparCG 2.5 first.
+//! SuperFly.tv. It covers every AMCP command of CasparCG 2.5, and the ones
+//! older versions had.
 //!
 //! ```no_run
 //! use amcp_client::{Client, Options};
@@ -18,6 +19,36 @@
 //! # Ok(())
 //! # }
 //! ```
+//!
+//! Several commands can take effect on the same frame with a [`Batch`], and
+//! every `MIXER` setting can be animated, deferred and read back:
+//!
+//! ```no_run
+//! use amcp_client::command::{MixerOpacity, Play};
+//! use amcp_client::{Batch, Tween};
+//!
+//! # async fn demo(client: amcp_client::Client) -> Result<(), amcp_client::Error> {
+//! let mut batch = Batch::new();
+//! batch.add(Play::new(1, 10).clip("AMB"));
+//! batch.add(MixerOpacity::new(1, 10, 0.5).tween(25, Tween::Linear));
+//! client.execute_batch(batch).await?.ok()?;
+//!
+//! let opacity = client.execute(MixerOpacity::get(1, 10)).await?;
+//! # Ok(())
+//! # }
+//! ```
+//!
+//! # Errors
+//!
+//! A 4xx or 5xx response from CasparCG is an [`Error::Command`]. With no
+//! connection a command fails at once with [`Error::NotConnected`]: nothing is
+//! kept to be sent later, because a late `PLAY` could go to air at the wrong time.
+//!
+//! # Versions of CasparCG
+//!
+//! The client asks for the version when it connects ([`Client::server_version`])
+//! and writes each command the way that version expects. See the README for
+//! what was tested against which server.
 //!
 //! # How it is put together
 //!
