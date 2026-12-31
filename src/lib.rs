@@ -1,9 +1,8 @@
-//! Asynchronous AMCP client for CasparCG Server.
+//! An async client for CasparCG Server. It speaks AMCP over TCP and can follow
+//! the state CasparCG sends over OSC.
 //!
-//! A Rust reimplementation of
-//! [`casparcg-connection`](https://github.com/SuperFlyTV/casparcg-connection) by
-//! SuperFly.tv. It covers every AMCP command of CasparCG 2.5, and the ones
-//! older versions had.
+//! It started as a port of SuperFly.tv's
+//! [`casparcg-connection`](https://github.com/SuperFlyTV/casparcg-connection).
 //!
 //! ```no_run
 //! use amcp_client::{Client, Options};
@@ -20,8 +19,13 @@
 //! # }
 //! ```
 //!
-//! Several commands can take effect on the same frame with a [`Batch`], and
-//! every `MIXER` setting can be animated, deferred and read back:
+//! # Errors
+//!
+//! A 4xx or 5xx response is an [`Error::Command`]. With no connection a command
+//! fails at once with [`Error::NotConnected`]. Nothing is queued to be sent
+//! later, because a late `PLAY` could go to air at the wrong time.
+//!
+//! # Batches
 //!
 //! ```no_run
 //! use amcp_client::command::{MixerOpacity, Play};
@@ -32,25 +36,17 @@
 //! batch.add(Play::new(1, 10).clip("AMB"));
 //! batch.add(MixerOpacity::new(1, 10, 0.5).tween(25, Tween::Linear));
 //! client.execute_batch(batch).await?.ok()?;
-//!
-//! let opacity = client.execute(MixerOpacity::get(1, 10)).await?;
 //! # Ok(())
 //! # }
 //! ```
 //!
-//! # Errors
+//! # CasparCG versions
 //!
-//! A 4xx or 5xx response from CasparCG is an [`Error::Command`]. With no
-//! connection a command fails at once with [`Error::NotConnected`]: nothing is
-//! kept to be sent later, because a late `PLAY` could go to air at the wrong time.
+//! The client reads the version on connect ([`Client::server_version`]) and
+//! writes each command the way that version expects. The README says which
+//! versions have been tested.
 //!
-//! # Versions of CasparCG
-//!
-//! The client asks for the version when it connects ([`Client::server_version`])
-//! and writes each command the way that version expects. See the README for
-//! what was tested against which server.
-//!
-//! # How it is put together
+//! # Layout
 //!
 //! - [`protocol`]: the protocol text, with no network. Turns bytes into responses.
 //! - [`command`]: typed commands. Each one knows how to write itself and read its response.

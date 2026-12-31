@@ -1,10 +1,12 @@
 # amcp-client
 
-Asynchronous AMCP client for [CasparCG Server](https://github.com/CasparCG/server), in Rust.
+An async Rust client for [CasparCG Server](https://github.com/CasparCG/server).
+It speaks AMCP over TCP and can also follow the state CasparCG sends over OSC.
 
-It is a reimplementation of
-[`casparcg-connection`](https://github.com/SuperFlyTV/casparcg-connection) 7.0.0
-by SuperFly.tv. It is not an official library of CasparCG or SuperFly.tv.
+It started as a port of SuperFly.tv's
+[casparcg-connection](https://github.com/SuperFlyTV/casparcg-connection) 7.0.0
+and was written to drive a playout system that runs around the clock. It is not
+an official CasparCG or SuperFly.tv project.
 
 ```rust
 use amcp_client::{Client, Options};
@@ -18,108 +20,52 @@ client.execute(Play::new(1, 10).clip("AMB")).await?;
 client.execute(Loadbg::new(1, 10, "NEXT").auto(true)).await?;
 ```
 
-## Status
+It runs on [tokio](https://tokio.rs). The only other dependency is `roxmltree`,
+for the XML that `INFO` returns.
 
-Every stage of the plan is written. It covers all the AMCP commands of CasparCG
-2.5 and the ones older versions had. It is not published on crates.io yet.
+## What it does
 
-| Stage | Contents | Status |
-| --- | --- | --- |
-| 1. Base | Connection, reconnection, response reading, `REQ`/`RES` matching, timeouts, `PING` watchdog, simulated server | Done |
-| 2. Core commands | `PLAY`, `LOADBG`, `LOAD`, `PAUSE`, `RESUME`, `STOP`, `CLEAR`, `CALL`, `INFO` (list, channel and layer), `CINF`, `CLS`, `VERSION`, `PING`, `OSC SUBSCRIBE` and `OSC UNSUBSCRIBE`, custom command | Done |
-| 3. State over OSC | OSC packet reader, UDP receiver and the latest snapshot of each channel (`osc` module) | Done |
-| 4. Mixer, templates and sources | Every `MIXER` setting (set, animate, defer, read back), `CG`, `[HTML]`, `route://`, `DECKLINK`, batches with `BEGIN` and `COMMIT`, `ADD` and `REMOVE` | Done |
-| 5. The rest of the commands | `SWAP`, `PRINT`, `SET`, `LOCK`, `LOG`, `DATA`, `THUMBNAIL`, `TLS`, `FLS`, `INFO CONFIG`, `INFO PATHS`, `GL`, `DIAG`, `CHANNEL_GRID`, `CALLBG`, `CLEAR ALL`, `BYE`, `KILL`, `RESTART` | Done |
-| 6. Versions before 2.5 | The commands only older servers have, servers without `PING`, servers without batches | Done; see below what was tested |
-| 7. Publishing | Documentation, examples, package checks | Ready; not published |
+- Every AMCP command of CasparCG 2.5 is a typed struct that writes itself and
+  parses its own response. `Custom` sends anything else.
+- The connection reconnects on its own, matches responses to requests by `REQ`
+  id, times out each command, and watches the link with `PING`.
+- `MIXER` settings can be set, animated, deferred and read back.
+- Batches (`BEGIN` ... `COMMIT`) return one typed response per command.
+- The `osc` module receives OSC and keeps the latest state of each channel.
+- A mock AMCP server, behind the `mock-server` feature, for testing your own
+  code without a CasparCG.
 
-### Versions of CasparCG
+## Errors and reconnection
 
-| Version | Tested against a real server | Notes |
-| --- | --- | --- |
-| 2.5 | Yes, 2.5.1: all the tests | |
-| 2.4 | Yes, 2.4.3: all the tests | Same commands as 2.5 |
-| 2.3 | No | Official builds are for Windows only. No batches, `CALLBG`, `CLEAR ALL` or `OSC SUBSCRIBE`: a batch goes as plain commands |
-| 2.2 | No | Official builds are for Windows only. As 2.3, and also no `INFO CONFIG`, `INFO PATHS`, `GL` or `MIXER INVERT` |
-| 2.1 | No | The official Linux build (2.1.0 Beta 2) did not start in a container. No `PING`: the client notices and leaves the watchdog off. Has `CG INFO`, `LOG CATEGORY`, `MIXER MIPMAP`, `MIXER STRAIGHT_ALPHA_OUTPUT` and the `INFO` variants later versions dropped |
+A 4xx or 5xx response is an `Err(Error::Command)`, so `?` does what you expect.
 
-What is said about 2.1, 2.2 and 2.3 comes from reading which commands each
-version registers, and is tested only against the simulated server.
+Commands are never queued. If there is no connection, `execute` fails right
+away with `Error::NotConnected`. A `PLAY` that goes out thirty seconds late is
+worse than one that fails, so after a reconnect it is up to the caller to look
+at the state and decide what to send.
 
-### What is tested, and against what
+## Mixer
 
-- **Without a server:** the response decoder, the text of each command, the
-  parsing of each response, the OSC reader and the OSC state. Includes the
-  cases from the original's tests.
-- **Against the simulated server:** matching of out-of-order responses,
-  timeouts, fragmented responses, dropped connections, reconnection, going down
-  for lack of `PONG`, switching servers, version detection, batches, a server
-  without `PING` and a server without batches.
-- **Against real CasparCG Servers 2.5.1 and 2.4.3** (with media scanner 1.4.0,
-  in a container, two 720p25 channels with no consumers):
-  - Playback: every stage 2 command, their errors, 60 simultaneous commands and
-    reconnection when the server restarts.
-  - OSC state: that it arrives on every frame after `OSC SUBSCRIBE`, that it
-    follows playback, pause, stop, the `LOADBG AUTO` takeover, a transition and
-    `CLEAR`, that it agrees with `INFO`, that a channel with twelve layers
-    arrives split across several packets without losing anything, that sending
-    stops with `OSC UNSUBSCRIBE` or when the AMCP connection closes, and that
-    with `osc_subscribe` set it comes back by itself after reconnecting.
-  - Mixer: every setting written and read back, the 28 blend modes, an animated
-    change seen half way, deferred changes applied by `MIXER COMMIT`, the grid
-    and `MIXER CLEAR`.
-  - Batches: all commands accepted (`COMMIT OK`), some failing
-    (`COMMIT PARTIAL`), and the case where CasparCG sends no `COMMIT` response.
-  - Templates: `CG ADD` with data that has quotes and backslashes, `UPDATE`,
-    `NEXT`, `PLAY`, `INVOKE`, `STOP`, `REMOVE`, `CLEAR`, with an HTML template.
-  - Sources: an HTML page whose address has a space, a route from a layer and
-    from a whole channel with its options.
-  - Stored data, thumbnails, `TLS`, `INFO CONFIG`, `INFO PATHS`, `GL INFO`,
-    `GL GC`, the log level, `SET MODE`, locks between two connections, `SWAP`
-    of layers and channels, `ADD` and `REMOVE` of a file output by number and
-    by description, `PRINT`, `CALLBG`, `CLEAR ALL`, `BYE`, `KILL` and `RESTART`.
-  - That the commands 2.5 no longer has are refused, or read as a plain `INFO`.
-
-Not tested against a real server:
-
-- CasparCG 2.1, 2.2 and 2.3. The 2.1 form of `PLAY`, `LOADBG` and `LOAD` is
-  ported from the original.
-- `DECKLINK` with a card: the test server has none, so only that CasparCG
-  understands the command and fails to open the device.
-- `FLS`: media scanner 1.4.0 answers `501`.
-- The image `PRINT` writes, `DIAG` and `CHANNEL_GRID`: only that CasparCG
-  accepts them, since the test server has no screen to look at.
-- The Flash templates and what `CG INVOKE` returns: the HTML producer answers
-  an empty line.
-- The `STING` transition: only the text that is sent is tested.
-- The `504` queue-overflow code: only with the simulated server.
-- OSC with consumers configured (the test server has none, so the audio and
-  consumer paths were never seen), or with producers other than video files
-  and stills.
-- OSC through a `predefined-client` in the server configuration.
-
-## Mixer, templates and batches
-
-Every `MIXER` setting is a command with the same shape: `new` to set it,
-`get` to read it back, and `tween` and `defer` to animate it or hold it until
-`MIXER COMMIT`.
+Each setting has `new` to change it and `get` to read it. `tween` animates the
+change and `defer` holds it until `MIXER COMMIT`.
 
 ```rust
-use amcp_client::command::{BlendMode, Fill, MixerBlend, MixerCommit, MixerFill, MixerOpacity};
+use amcp_client::command::{Fill, MixerCommit, MixerFill, MixerOpacity};
 use amcp_client::Tween;
 
-// Shrink to the top right corner over one second.
-client.execute(MixerFill::new(1, 10, Fill::new(0.5, 0.0, 0.5, 0.5)).tween(25, Tween::InOutSine)).await?;
+// Shrink into the top right corner over 25 frames.
+let corner = Fill::new(0.5, 0.0, 0.5, 0.5);
+client.execute(MixerFill::new(1, 10, corner).tween(25, Tween::InOutSine)).await?;
+
 let fill = client.execute(MixerFill::get(1, 10)).await?;
 
-// Two changes held back and applied together.
+// Held back, then applied together.
 client.execute(MixerOpacity::new(1, 10, 0.5).defer(true)).await?;
-client.execute(MixerBlend::new(1, 10, BlendMode::Screen).defer(true)).await?;
+client.execute(MixerFill::new(1, 11, corner).defer(true)).await?;
 client.execute(MixerCommit::new(1)).await?;
 ```
 
-A batch sends several commands between `BEGIN` and `COMMIT`, so CasparCG
-applies them together. Each command keeps its own typed response:
+## Batches
 
 ```rust
 use amcp_client::Batch;
@@ -128,27 +74,22 @@ use amcp_client::command::{CgAdd, Play};
 let mut batch = Batch::new();
 let play = batch.add(Play::new(1, 10).clip("AMB"));
 batch.add(CgAdd::new(1, 20, "lower_third").play_on_load(true).data(r#"{"name":"Ana"}"#));
+
 let result = client.execute_batch(batch).await?;
 result.get(&play)?;
 ```
 
-Things worth knowing:
+CasparCG answers each command of a batch separately and then reports
+`COMMIT OK` or `COMMIT PARTIAL`. A command it rejects outright, such as one it
+does not know, is dropped from the batch and the rest still runs.
+`BatchResult` tells you which ones failed.
 
-- CasparCG answers a batch command by command and then says `COMMIT OK` or
-  `COMMIT PARTIAL`. A command it refuses on arrival, such as one it does not
-  know, is left out of the batch and the rest still runs.
-- Servers before 2.4 have no batches. To those the commands go one after the
-  other and each takes effect on its own.
-- Template data that is not XML or JSON is taken by CasparCG as the name of
-  data stored with `DATA STORE`.
-
-The `playout` example goes through playback, the mixer, a batch and a
-template: `cargo run --example playout -- 127.0.0.1 5250 AMB`.
+Servers older than 2.4 have no batches. For those the commands are sent one
+after another.
 
 ## State over OSC
 
-CasparCG publishes the full state of each channel over OSC on every frame. The
-`osc` module receives it and keeps the latest snapshot:
+CasparCG sends the full state of every channel over OSC on each frame.
 
 ```rust
 use amcp_client::command::OscSubscribe;
@@ -168,117 +109,62 @@ loop {
 }
 ```
 
-Things worth knowing:
+Two things that are easy to trip over:
 
-- CasparCG sends OSC to the address it sees the AMCP connection coming from.
-  If there is address translation in between (for example, CasparCG in a
-  container with a published port), OSC does not arrive.
-- The subscription lasts as long as the AMCP connection, and CasparCG does not
-  restore it after a reconnection. Set `Options::osc_subscribe` to the port and
-  the client sends `OSC SUBSCRIBE` every time the connection becomes ready, so
-  the state keeps flowing by itself. It is off by default.
-- What disappears (a cleared layer) is removed from the state one frame later,
-  because the state of a channel can come split across several packets.
-- The OSC reader is the library's own, written from the public OSC 1.0
-  specification, with no new dependencies. `casparcg-connection` has no OSC.
+- CasparCG sends OSC to the address the AMCP connection comes from. If there is
+  NAT in between, for example CasparCG in a container with a published port,
+  the packets never arrive.
+- The subscription dies with the AMCP connection. Set `Options::osc_subscribe`
+  and the client subscribes again after every reconnect.
 
-The `osc_dump` example prints what arrives: `cargo run --example osc_dump -- 127.0.0.1 5250`.
+## CasparCG versions
+
+| Version | Status |
+| --- | --- |
+| 2.5 | Tested against 2.5.1 |
+| 2.4 | Tested against 2.4.3 |
+| 2.3, 2.2 | Not tested. There are no official Linux builds to test against |
+| 2.1 | Not tested. The official Linux build would not start in a container |
+
+The client reads the version on connect and adapts: the old `PLAY` syntax and
+no `PING` watchdog for 2.1, no batches before 2.4. For 2.1 to 2.3 that comes
+from reading the server source, and has only been run against the mock server.
+
+The commands that later versions dropped (`CG INFO`, `LOG CATEGORY`,
+`MIXER MIPMAP`, `INFO SYSTEM` and the like) are there for the servers that
+still have them.
+
+[TESTING.md](TESTING.md) lists what was run against a real server and what was
+not.
 
 ## Differences from casparcg-connection
 
-Deliberate, for a program that is on air around the clock:
+- Errors are errors, and nothing is sent late, as described above.
+- One `client.execute(command)` instead of a method per command.
+- Names, filters, URLs and template data are quoted and escaped.
+- Batches work. The original sends `BEGIN` and `COMMIT` as ordinary commands
+  and waits for responses that CasparCG never sends.
+- Some commands are written the way CasparCG actually reads them: two-word
+  blend modes, route options, the chroma key mask, `LOG CATEGORY`, `DEFER` and
+  `SWAP ... TRANSFORMS`.
+- Added from CasparCG 2.5: `OSC SUBSCRIBE`, `CALLBG`, `CLEAR ALL`,
+  `MIXER INVERT`, the `OUT` and `SEEKABLE` parameters, the `FADECUT`, `CUTFADE`
+  and `VFADE` transitions, and the `504` response.
+- `PING` is a command you can call. It returns the round-trip time.
+- OSC. The original has none.
 
-- **A CasparCG error is an error.** A 4xx or 5xx response arrives as
-  `Error::Command`, not as a response that has to be inspected.
-- **It never sends a command late.** With no connection, the command fails
-  immediately with `Error::NotConnected`. The original hands the command to the
-  socket: if the socket is in the middle of connecting, the command is held and
-  goes out once it connects, and a late `PLAY` could go to air at the wrong
-  time. The caller is expected to compare and correct the state after
-  reconnecting.
-- **Exact timeout per command.** The original checks every so often and can
-  take up to twice as long.
-- **It escapes quotes and backslashes** in clip names and filters. The original
-  sends the text as it is.
-- **`PING` is a public command** and measures the response time. CasparCG
-  echoes whatever is sent after `PING`, which makes each response recognisable.
-- **It reads more real responses:** statuses that do not end in `OK`, `ERROR`
-  or `FAILED` (`504 QUEUE OVERFLOW`, `403 OSC SUBSCRIBE BAD PORT`), channel
-  formats like `PAL` and two-digit channels in `INFO`, and a channel `INFO`
-  with no `<mixer>`.
-- **One generic command call** instead of a method per command:
-  `client.execute(Play::new(1, 10))`.
-- **It fixes commands the original writes in a way CasparCG does not read:**
-  blend modes of two words, the options of a route, the mask of the chroma
-  key, `LOG CATEGORY`, `DEFER`, `SWAP ... TRANSFORMS`, and addresses and data
-  with spaces, which go quoted.
-- **Batches are answered command by command.** The original sends `BEGIN` and
-  `COMMIT` as plain commands and waits for responses CasparCG never sends.
-- **`MIXER` settings can be read back**, with typed values.
-
-Additions CasparCG 2.5 has and the original lacks: `OSC SUBSCRIBE` and
-`OSC UNSUBSCRIBE`, `CALLBG`, `CLEAR ALL`, `MIXER INVERT`, the `OUT` and `SEEKABLE` parameters, the `FADECUT`,
-`CUTFADE` and `VFADE` transitions, the `UP` and `DOWN` directions, and the
-`504` code.
-
-## Building and testing
+## Examples
 
 ```bash
-cargo test
+cargo run --example playout -- 127.0.0.1 5250 AMB
 ```
 
-That runs the tests that need no server: the protocol, the commands, the OSC
-reader and state, and the client against a simulated AMCP server. Without Rust
-installed, `tools/cargo.sh` runs `cargo` inside the official Rust container
-with podman.
-
-The tests against a real CasparCG are requested separately. `tools/casparcg-test`
-starts a test CasparCG 2.5.1 in a podman container, listening on port 5251.
-Build its image once with `tools/casparcg-test/casparcg-test.sh build`; it downloads
-CasparCG Server and the media scanner from their official releases. With
-`CASPARCG_TEST_VERSION=2.4.3` it builds and starts a 2.4.3 server instead; the
-tests then need `AMCP_TEST_VERSION=2.4.`:
-
-```bash
-tools/casparcg-test/casparcg-test.sh start
-```
-
-```bash
-AMCP_TEST_HOST=127.0.0.1 AMCP_TEST_PORT=5251 cargo test --test real_casparcg -- --ignored
-```
-
-```bash
-AMCP_TEST_HOST=127.0.0.1 AMCP_TEST_PORT=5251 cargo test --test real_commands -- --ignored
-```
-
-The OSC state tests have to run inside the network of the CasparCG container,
-because CasparCG sends OSC to the address it sees the AMCP connection coming
-from. In there the AMCP port is 5250:
-
-```bash
-CARGO_NETWORK=container:amcp-client-test AMCP_TEST_HOST=127.0.0.1 AMCP_TEST_PORT=5250 tools/cargo.sh test --test real_osc -- --ignored
-```
-
-```bash
-tools/casparcg-test/casparcg-test.sh stop
-```
-
-Those tests play, stop and clear channels 1 and 2 of the server they point at,
-change its video format and restart it. They must never point at a CasparCG
-that is on air.
-
-They also need the server to themselves: anything else driving it at the same
-time makes them fail. To run a second, separate test server, set
-`CASPARCG_TEST_NAME` and `AMCP_TEST_PORT` when calling `casparcg-test.sh`.
-
-## Conventions
-
-- Everything is in English: identifiers, comments, documentation, messages,
-  test names and commit messages.
-- `cargo fmt` and `cargo clippy --all-targets --all-features -- -D warnings` pass clean.
-- What was not tested against a real CasparCG is declared as untested.
+`playout` plays a clip, moves the mixer, sends a batch and shows a template.
+`monitor` prints connection events, which is handy for watching a reconnect.
+`osc_dump` prints the OSC that arrives. None of them should be pointed at a
+server that is on air.
 
 ## License
 
-MIT. It includes the copyright notice of `casparcg-connection`, of which it is
-a derivative work. See `LICENSE`.
+MIT. `casparcg-connection` is MIT as well, and its copyright notice is kept in
+`LICENSE`.

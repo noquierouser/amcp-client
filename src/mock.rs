@@ -1,10 +1,10 @@
 //! A simulated AMCP server, for testing without a real CasparCG.
 //!
 //! It imitates what a CasparCG 2.5.1 does at protocol level: it answers `PING`,
-//! echoes the `REQ` identifier in the response and answers the most common
-//! commands, and treats `BEGIN` … `COMMIT` batches the same way. It plays nothing. Its default responses can be changed with
-//! [`MockServer::on`], and it can also be told to drop the connection, to stop
-//! answering or to send arbitrary text.
+//! echoes the `REQ` identifier, answers the most common commands and handles
+//! `BEGIN` ... `COMMIT` batches. It plays nothing. Its default responses can be
+//! changed with [`MockServer::on`], and it can also be told to drop the
+//! connection, to stop answering or to send arbitrary text.
 
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
