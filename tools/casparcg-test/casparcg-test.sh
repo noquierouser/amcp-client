@@ -5,8 +5,8 @@
 #   tools/casparcg-test/casparcg-test.sh stop | restart | status | logs
 #
 # It is not the on-air CasparCG and does not use its port: it listens on 5251, on this
-# machine only. It has two 720p25 channels with no consumers and three test media files
-# generated with ffmpeg.
+# machine only. It has two 720p25 channels with no consumers, three test media files
+# generated with ffmpeg and one HTML template.
 #
 # The image carries CasparCG Server 2.5.1 and media scanner 1.4.0 on Ubuntu 24.04,
 # downloaded from the official CasparCG releases on GitHub. See the Containerfile.
@@ -19,6 +19,7 @@ IMAGE=${CASPARCG_TEST_IMAGE:-localhost/amcp-client-casparcg:2.5.1}
 NAME=${CASPARCG_TEST_NAME:-amcp-client-test}
 PORT=${AMCP_TEST_PORT:-5251}
 MEDIA=$ROOT/.cache/test-media
+TEMPLATES=$ROOT/.cache/test-template
 LOGS=$ROOT/.cache/casparcg-log-$NAME
 
 make_media() {
@@ -27,6 +28,8 @@ make_media() {
     -f lavfi -i sine=frequency=440:sample_rate=48000 -t 10 -c:v libx264 -pix_fmt yuv420p -c:a aac "$MEDIA/AMCP_TEST_10S.mp4"
   [ -f "$MEDIA/AMCP TEST 3S.mp4" ] || ffmpeg -v error -f lavfi -i smptebars=size=1280x720:rate=25 \
     -f lavfi -i sine=frequency=880:sample_rate=48000 -t 3 -c:v libx264 -pix_fmt yuv420p -c:a aac "$MEDIA/AMCP TEST 3S.mp4"
+  mkdir -p "$TEMPLATES"
+  cp "$HERE/amcp_test.html" "$TEMPLATES/amcp_test.html"
   [ -f "$MEDIA/AMCP_TEST_STILL.png" ] || ffmpeg -v error -f lavfi -i color=c=blue:size=1280x720 -frames:v 1 "$MEDIA/AMCP_TEST_STILL.png"
 }
 
@@ -40,7 +43,7 @@ case "${1:-}" in
     podman rm -f "$NAME" >/dev/null 2>&1 || true
     podman run -d --name "$NAME" --security-opt label=disable \
       -p "127.0.0.1:$PORT:5250" \
-      -v "$MEDIA":/casparcg/media:ro -v "$LOGS":/casparcg/log \
+      -v "$MEDIA":/casparcg/media:ro -v "$TEMPLATES":/casparcg/template -v "$LOGS":/casparcg/log \
       -v "$HERE/casparcg.config":/casparcg/casparcg.config:ro \
       "$IMAGE" >/dev/null
     # Wait until it answers PING.

@@ -567,7 +567,8 @@ bare_command!(
 bare_command!(
     /// `INFO SYSTEM`: description of the machine, as text.
     ///
-    /// CasparCG 2.5 does not have it. It is here for the versions that do.
+    /// CasparCG 2.5 does not have it and answers as to a plain `INFO`. It is
+    /// here for the versions that do.
     InfoSystem,
     "INFO SYSTEM",
     String,
@@ -576,7 +577,8 @@ bare_command!(
 bare_command!(
     /// `INFO SERVER`: state of every channel, as text.
     ///
-    /// CasparCG 2.5 does not have it. It is here for the versions that do.
+    /// CasparCG 2.5 does not have it and answers as to a plain `INFO`. It is
+    /// here for the versions that do.
     InfoServer,
     "INFO SERVER",
     String,
@@ -585,7 +587,8 @@ bare_command!(
 bare_command!(
     /// `INFO QUEUES`: state of the command queues, as text.
     ///
-    /// CasparCG 2.5 does not have it. It is here for the versions that do.
+    /// CasparCG 2.5 does not have it and answers as to a plain `INFO`. It is
+    /// here for the versions that do.
     InfoQueues,
     "INFO QUEUES",
     String,
@@ -594,7 +597,8 @@ bare_command!(
 bare_command!(
     /// `INFO THREADS`: the threads of the server, as text.
     ///
-    /// CasparCG 2.5 does not have it. It is here for the versions that do.
+    /// CasparCG 2.5 does not have it and answers as to a plain `INFO`. It is
+    /// here for the versions that do.
     InfoThreads,
     "INFO THREADS",
     String,
@@ -636,7 +640,8 @@ impl Command for Tls {
 
 /// `INFO TEMPLATE`: description of a template, as text.
 ///
-/// CasparCG 2.5 does not have it. It is here for the versions that do.
+/// CasparCG 2.5 does not have it and answers as to a plain `INFO`. It is
+/// here for the versions that do.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InfoTemplate {
     pub template: String,
@@ -664,7 +669,8 @@ impl Command for InfoTemplate {
 
 /// `INFO DELAY`: the delay of a channel or a layer, as text.
 ///
-/// CasparCG 2.5 does not have it. It is here for the versions that do.
+/// CasparCG 2.5 does not have it and answers as to a plain `INFO`. It is
+/// here for the versions that do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct InfoDelay {
     pub channel: u16,

@@ -1,0 +1,25 @@
+<!doctype html>
+<!-- Test template for amcp-client. It keeps what CasparCG calls on it, so the
+     tests can ask for it back with CG INVOKE. -->
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  html, body { margin: 0; background: transparent; }
+  #text { position: absolute; left: 80px; bottom: 80px; padding: 20px 40px;
+          font: 60px sans-serif; color: white; background: #c00; }
+</style>
+<script>
+  var calls = [];
+  var last = '';
+  function show() { document.getElementById('text').textContent = calls.join(' ') + ' ' + last; }
+  function update(data) { calls.push('update'); last = String(data); show(); }
+  function play() { calls.push('play'); show(); }
+  function next() { calls.push('next'); show(); }
+  function stop() { calls.push('stop'); show(); }
+  function history() { return calls.join(','); }
+  function lastData() { return last; }
+</script>
+</head>
+<body><div id="text">amcp-client</div></body>
+</html>

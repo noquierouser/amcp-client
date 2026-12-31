@@ -442,9 +442,10 @@ fn default_reply(command: &str, original_line: &str, version: &str) -> Reply {
                 "201 INFO PATHS OK",
                 "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<paths>\n   <media-path>media/</media-path>\n   <log-path>log/</log-path>\n   <data-path>data/</data-path>\n   <template-path>template/</template-path>\n   <initial-path>/</initial-path>\n</paths>\n",
             ),
-            // The `INFO` variants CasparCG 2.5 no longer has.
-            Some("TEMPLATE" | "SYSTEM" | "SERVER" | "QUEUES" | "THREADS") => Reply::data("400 ERROR", original_line),
-            None => Reply::list("200 INFO OK", &["1 720p2500 PLAYING", "2 720p2500 PLAYING"]),
+            // CasparCG 2.5 reads the `INFO` variants it no longer has as a plain `INFO`.
+            None | Some("TEMPLATE" | "SYSTEM" | "SERVER" | "QUEUES" | "THREADS") => {
+                Reply::list("200 INFO OK", &["1 720p2500 PLAYING", "2 720p2500 PLAYING"])
+            }
             Some(_) => Reply::data(
                 "201 INFO OK",
                 "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<channel>\n   <format>720p2500</format>\n   <framerate>25</framerate>\n   <framerate>1</framerate>\n</channel>\n",
@@ -470,6 +471,8 @@ fn default_reply(command: &str, original_line: &str, version: &str) -> Reply {
         },
         // `MIXER <channel> <setting>` with no value is a query.
         "MIXER" => match (words.next(), words.next()) {
+            // Settings CasparCG 2.5 no longer has.
+            (Some("MIPMAP" | "STRAIGHT_ALPHA_OUTPUT"), _) => Reply::data("400 ERROR", original_line),
             (Some("COMMIT" | "CLEAR"), _) | (Some(_), Some(_)) => Reply::status("202 MIXER OK"),
             (Some(_), None) => Reply::data("201 MIXER OK", "0"),
             (None, _) => Reply::status("402 MIXER FAILED"),

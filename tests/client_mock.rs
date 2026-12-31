@@ -7,8 +7,8 @@ use std::time::{Duration, Instant};
 
 use amcp_client::command::{
     Bye, Call, CgAdd, CgInvoke, Cinf, ClipType, Cls, Custom, DataList, DataRetrieve, Fill, GetLogLevel, GetVersion,
-    Info, InfoChannel, InfoConfig, InfoPaths, InfoSystem, Loadbg, LogLevel, MixerCommit, MixerFill, MixerOpacity, Play,
-    Stop, Tls,
+    Info, InfoChannel, InfoConfig, InfoPaths, InfoSystem, Loadbg, LogLevel, MixerCommit, MixerFill, MixerMipmap,
+    MixerOpacity, Play, Stop, Tls,
 };
 use amcp_client::mock::{MockServer, Reply};
 use amcp_client::{Batch, Client, ConnectionState, DisconnectReason, Error, Event, Options, Version};
@@ -904,10 +904,12 @@ async fn a_command_the_server_does_not_have_is_a_command_error() {
     let client = connected(&server).await;
 
     // CasparCG 2.5 answers 400 to the commands only older versions have.
-    match client.execute(InfoSystem).await {
+    match client.execute(MixerMipmap::new(1, 10, true)).await {
         Err(Error::Command(error)) => assert_eq!(error.code(), 400),
         other => panic!("expected a 400 and got {other:?}"),
     }
+    // The old `INFO` variants are answered as a plain `INFO`.
+    assert!(client.execute(InfoSystem).await.unwrap().contains("720p2500"));
 }
 
 #[tokio::test]
