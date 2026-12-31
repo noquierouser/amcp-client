@@ -5,6 +5,7 @@
 //! tasks at once without locks.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::Duration;
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -134,6 +135,12 @@ enum Msg {
         sent: oneshot::Sender<Result<(), Error>>,
         reply: oneshot::Sender<Result<RawResponse, Error>>,
     },
+    Batch {
+        lines: Vec<String>,
+        sent: oneshot::Sender<Result<(), Error>>,
+        replies: Vec<oneshot::Sender<Result<RawResponse, Error>>>,
+        commit: oneshot::Sender<Result<RawResponse, Error>>,
+    },
     Ping {
         reply: oneshot::Sender<Result<Duration, Error>>,
     },
@@ -188,6 +195,166 @@ impl<C: Command> Pending<C> {
             Err(message) => Err(Error::Parse { message, response: raw }),
         }
     }
+}
+
+type LineWriter = Arc<dyn Fn(Version) -> String + Send + Sync>;
+
+/// Several commands that CasparCG executes together, on the same frame
+/// (`BEGIN` … `COMMIT`).
+///
+/// ```no_run
+/// use amcp_client::command::{MixerOpacity, Play};
+/// use amcp_client::{Batch, Client};
+///
+/// # async fn demo(client: Client) -> Result<(), amcp_client::Error> {
+/// let mut batch = Batch::new();
+/// batch.add(Play::new(1, 10).clip("AMB"));
+/// batch.add(MixerOpacity::new(1, 20, 0.0).duration(25));
+/// client.execute_batch(batch).await?.ok()?;
+/// # Ok(())
+/// # }
+/// ```
+#[derive(Clone, Default)]
+pub struct Batch {
+    items: Vec<LineWriter>,
+}
+
+impl std::fmt::Debug for Batch {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Batch").field("len", &self.items.len()).finish()
+    }
+}
+
+/// A command added to a [`Batch`]. It gives access to its result in
+/// [`BatchResult::get`].
+#[derive(Debug)]
+pub struct BatchItem<C> {
+    index: usize,
+    command: Arc<C>,
+}
+
+impl<C> Clone for BatchItem<C> {
+    fn clone(&self) -> Self {
+        BatchItem {
+            index: self.index,
+            command: self.command.clone(),
+        }
+    }
+}
+
+impl<C> BatchItem<C> {
+    /// Position of the command in the batch, from 0.
+    pub fn index(&self) -> usize {
+        self.index
+    }
+}
+
+impl Batch {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Adds a command at the end of the batch.
+    pub fn add<C>(&mut self, command: C) -> BatchItem<C>
+    where
+        C: Command + Send + Sync + 'static,
+    {
+        let command = Arc::new(command);
+        let writer = command.clone();
+        self.items.push(Arc::new(move |version| writer.to_amcp(version)));
+        BatchItem {
+            index: self.items.len() - 1,
+            command,
+        }
+    }
+
+    pub fn len(&self) -> usize {
+        self.items.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.items.is_empty()
+    }
+}
+
+/// What CasparCG answered to each command of a [`Batch`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct BatchResult {
+    lines: Vec<String>,
+    responses: Vec<Result<RawResponse, Error>>,
+    commit: Option<RawResponse>,
+}
+
+impl BatchResult {
+    /// Number of commands of the batch.
+    pub fn len(&self) -> usize {
+        self.responses.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.responses.is_empty()
+    }
+
+    /// The response to `COMMIT`. CasparCG only sends it when the batch holds
+    /// two or more commands it accepted.
+    pub fn commit(&self) -> Option<&RawResponse> {
+        self.commit.as_ref()
+    }
+
+    /// `true` if CasparCG reports that some command of the batch failed
+    /// (`COMMIT PARTIAL`).
+    pub fn is_partial(&self) -> bool {
+        self.commit
+            .as_ref()
+            .is_some_and(|commit| commit.text.contains("PARTIAL"))
+    }
+
+    /// The text of each command, in order, without the `REQ` prefix.
+    pub fn lines(&self) -> &[String] {
+        &self.lines
+    }
+
+    /// The unparsed response to the command at that position. An error
+    /// response from CasparCG is here an `Ok` with its code.
+    pub fn response(&self, index: usize) -> Option<&Result<RawResponse, Error>> {
+        self.responses.get(index)
+    }
+
+    fn checked(&self, index: usize) -> Result<&RawResponse, Error> {
+        match self.responses.get(index) {
+            None => Err(Error::InvalidCommand(
+                "the command is not part of this batch".to_owned(),
+            )),
+            Some(Err(error)) => Err(error.clone()),
+            Some(Ok(raw)) if raw.code >= 400 => Err(Error::Command(CommandError {
+                command: self.lines[index].clone(),
+                response: raw.clone(),
+            })),
+            Some(Ok(raw)) => Ok(raw),
+        }
+    }
+
+    /// The result of one command, parsed as if it had been sent alone.
+    pub fn get<C: Command>(&self, item: &BatchItem<C>) -> Result<C::Output, Error> {
+        let raw = self.checked(item.index)?;
+        item.command.parse_response(raw).map_err(|message| Error::Parse {
+            message,
+            response: raw.clone(),
+        })
+    }
+
+    /// Fails with the first error of the batch, if there is one.
+    pub fn ok(&self) -> Result<(), Error> {
+        (0..self.responses.len()).try_for_each(|index| self.checked(index).map(|_| ()))
+    }
+}
+
+/// `true` if CasparCG refused the command when reading it, before adding it to
+/// the batch. Those do not count for the response to `COMMIT`.
+fn refused_on_arrival(response: &RawResponse) -> bool {
+    let text = response.text.trim();
+    response.code >= 400
+        && (text.ends_with("ERROR") || text == "FAILED" || (response.code == 503 && !text.starts_with("LOCK")))
 }
 
 impl Client {
@@ -314,6 +481,114 @@ impl Client {
         Ok(self.send(command).await?.response().await?.data)
     }
 
+    /// Sends several commands for CasparCG to execute together, on the same
+    /// frame, and waits for all the responses.
+    ///
+    /// It only fails as a whole when the batch could not be sent or CasparCG
+    /// refused it whole. The outcome of each command is in the [`BatchResult`]:
+    /// check it with [`BatchResult::ok`] or [`BatchResult::get`].
+    ///
+    /// A batch of one command is sent as a plain command, and an empty one
+    /// sends nothing: CasparCG answers neither with a `COMMIT`.
+    pub async fn execute_batch(&self, batch: Batch) -> Result<BatchResult, Error> {
+        let version = match &*self.state.borrow() {
+            ConnectionState::Connected(info) => info.version,
+            _ => return Err(Error::NotConnected),
+        };
+        let lines: Vec<String> = batch.items.iter().map(|item| item(version)).collect();
+        for line in &lines {
+            if line.trim().is_empty() {
+                return Err(Error::InvalidCommand("the command is empty".to_owned()));
+            }
+            if line.contains(['\r', '\n']) {
+                return Err(Error::InvalidCommand("the command contains a line break".to_owned()));
+            }
+        }
+        if lines.is_empty() {
+            return Ok(BatchResult {
+                lines,
+                responses: Vec::new(),
+                commit: None,
+            });
+        }
+
+        let (sent_tx, sent_rx) = oneshot::channel();
+        if lines.len() == 1 {
+            let (reply_tx, reply_rx) = oneshot::channel();
+            self.tx
+                .send(Msg::Request {
+                    line: lines[0].clone(),
+                    sent: sent_tx,
+                    reply: reply_tx,
+                })
+                .map_err(|_| Error::Closed)?;
+            sent_rx.await.map_err(|_| Error::Closed)??;
+            let response = reply_rx.await.unwrap_or(Err(Error::Disconnected));
+            return Ok(BatchResult {
+                lines,
+                responses: vec![response],
+                commit: None,
+            });
+        }
+
+        let (reply_txs, reply_rxs): (Vec<_>, Vec<_>) = lines.iter().map(|_| oneshot::channel()).unzip();
+        let (commit_tx, mut commit_rx) = oneshot::channel();
+        self.tx
+            .send(Msg::Batch {
+                lines: lines.clone(),
+                sent: sent_tx,
+                replies: reply_txs,
+                commit: commit_tx,
+            })
+            .map_err(|_| Error::Closed)?;
+        sent_rx.await.map_err(|_| Error::Closed)??;
+
+        let all = async {
+            let mut responses = Vec::with_capacity(reply_rxs.len());
+            for reply in reply_rxs {
+                responses.push(reply.await.unwrap_or(Err(Error::Disconnected)));
+            }
+            responses
+        };
+        tokio::pin!(all);
+        let mut commit: Option<Result<RawResponse, Error>> = None;
+        let responses = loop {
+            tokio::select! {
+                biased;
+                responses = &mut all => break responses,
+                reply = &mut commit_rx, if commit.is_none() => {
+                    let reply = reply.unwrap_or(Err(Error::Disconnected));
+                    if let Ok(raw) = &reply {
+                        // CasparCG refused the whole batch, for example with a full queue.
+                        if raw.code >= 400 {
+                            return Err(Error::Command(CommandError {
+                                command: "BEGIN ... COMMIT".to_owned(),
+                                response: raw.clone(),
+                            }));
+                        }
+                    }
+                    commit = Some(reply);
+                }
+            }
+        };
+
+        let accepted = responses
+            .iter()
+            .filter(|response| matches!(response, Ok(raw) if !refused_on_arrival(raw)))
+            .count();
+        let commit = match commit {
+            Some(reply) => reply.ok(),
+            // With fewer than two accepted commands CasparCG sends no `COMMIT` response.
+            None if accepted >= 2 => commit_rx.await.ok().and_then(Result::ok),
+            None => None,
+        };
+        Ok(BatchResult {
+            lines,
+            responses,
+            commit,
+        })
+    }
+
     /// Sends `PING` and returns how long the response took.
     pub async fn ping(&self) -> Result<Duration, Error> {
         let (reply_tx, reply_rx) = oneshot::channel();
@@ -385,6 +660,10 @@ impl Actor {
     fn handle_offline(&mut self, msg: Msg) -> bool {
         match msg {
             Msg::Request { sent, .. } => {
+                let _ = sent.send(Err(Error::NotConnected));
+                false
+            }
+            Msg::Batch { sent, .. } => {
                 let _ = sent.send(Err(Error::NotConnected));
                 false
             }
@@ -545,6 +824,38 @@ impl Actor {
                             match self.write(&mut writer, format!("REQ {id} {line}\r\n")).await {
                                 Ok(()) => {
                                     requests.insert(id, PendingRequest { reply, deadline: Instant::now() + request_timeout });
+                                    let _ = sent.send(Ok(()));
+                                }
+                                Err(error) => {
+                                    let _ = sent.send(Err(Error::Io(error.clone())));
+                                    break 'session (SessionEnd::Lost, DisconnectReason::Io(error));
+                                }
+                            }
+                        }
+                        Some(Msg::Batch { lines, sent, replies, commit }) => {
+                            if !matches!(stage, Stage::Ready) {
+                                let _ = sent.send(Err(Error::NotConnected));
+                                continue;
+                            }
+                            // `BEGIN` is never answered: CasparCG keeps its
+                            // identifier for the response to `COMMIT`. Everything goes
+                            // in one write, so no other command gets in the middle.
+                            let batch_id = self.new_id();
+                            let mut text = format!("REQ {batch_id} BEGIN\r\n");
+                            let mut ids = Vec::with_capacity(lines.len());
+                            for line in &lines {
+                                let id = self.new_id();
+                                text.push_str(&format!("REQ {id} {line}\r\n"));
+                                ids.push(id);
+                            }
+                            text.push_str(&format!("REQ {batch_id} COMMIT\r\n"));
+                            match self.write(&mut writer, text).await {
+                                Ok(()) => {
+                                    let deadline = Instant::now() + request_timeout;
+                                    for (id, reply) in ids.into_iter().zip(replies) {
+                                        requests.insert(id, PendingRequest { reply, deadline });
+                                    }
+                                    requests.insert(batch_id, PendingRequest { reply: commit, deadline });
                                     let _ = sent.send(Ok(()));
                                 }
                                 Err(error) => {

@@ -2,7 +2,7 @@
 //!
 //! It imitates what a CasparCG 2.5.1 does at protocol level: it answers `PING`,
 //! echoes the `REQ` identifier in the response and answers the most common
-//! commands. It plays nothing. Its default responses can be changed with
+//! commands, and treats `BEGIN` … `COMMIT` batches the same way. It plays nothing. Its default responses can be changed with
 //! [`MockServer::on`], and it can also be told to drop the connection, to stop
 //! answering or to send arbitrary text.
 
@@ -234,6 +234,7 @@ async fn connection(stream: TcpStream, shared: &Arc<Shared>, mut control: broadc
     let writer = Arc::new(tokio::sync::Mutex::new(writer));
     let mut pending: Vec<u8> = Vec::new();
     let mut buffer = [0u8; 4096];
+    let mut batch: Option<Batch> = None;
 
     loop {
         tokio::select! {
@@ -246,7 +247,7 @@ async fn connection(stream: TcpStream, shared: &Arc<Shared>, mut control: broadc
                 while let Some(pos) = pending.windows(2).position(|pair| pair == b"\r\n") {
                     let line = String::from_utf8_lossy(&pending[..pos]).into_owned();
                     pending.drain(..pos + 2);
-                    handle_line(&line, shared, &writer).await;
+                    handle_line(&line, shared, &writer, &mut batch).await;
                 }
             }
             message = control.recv() => match message {
@@ -260,7 +261,21 @@ async fn connection(stream: TcpStream, shared: &Arc<Shared>, mut control: broadc
     }
 }
 
-async fn handle_line(line: &str, shared: &Arc<Shared>, writer: &Arc<tokio::sync::Mutex<OwnedWriteHalf>>) {
+/// A batch opened with `BEGIN` on one connection.
+struct Batch {
+    /// Identifier of the `BEGIN` request: the response to `COMMIT` carries it.
+    req_id: Option<String>,
+    /// Responses held until `COMMIT`, already with their own identifier.
+    held: Vec<String>,
+    failed: bool,
+}
+
+async fn handle_line(
+    line: &str,
+    shared: &Arc<Shared>,
+    writer: &Arc<tokio::sync::Mutex<OwnedWriteHalf>>,
+    batch: &mut Option<Batch>,
+) {
     let line = line.trim();
     if line.is_empty() {
         return;
@@ -294,6 +309,66 @@ async fn handle_line(line: &str, shared: &Arc<Shared>, writer: &Arc<tokio::sync:
         (None, line.to_owned())
     };
 
+    // Batches, as CasparCG 2.5.1 treats them: `BEGIN` and `DISCARD` are never
+    // answered, the commands in between answer when `COMMIT` arrives, and
+    // `COMMIT` itself only answers for two or more commands, with the
+    // identifier of `BEGIN`.
+    let keyword = command.to_ascii_uppercase();
+    if matches!(keyword.as_str(), "BEGIN" | "COMMIT" | "DISCARD") {
+        let (chunk_size, rule) = {
+            let mut state = shared.state.lock().unwrap();
+            state.received.push(command.clone());
+            let rule = state
+                .rules
+                .iter()
+                .rev()
+                .find(|(prefix, _)| keyword.starts_with(prefix.as_str()));
+            (state.chunk_size, rule.map(|(_, reply)| reply.clone()))
+        };
+        let with_id = |id: &Option<String>, text: String| match id {
+            Some(id) => format!("RES {id} {text}"),
+            None => text,
+        };
+        let out = match (keyword.as_str(), batch.take()) {
+            ("BEGIN", None) => {
+                *batch = Some(Batch {
+                    req_id,
+                    held: Vec::new(),
+                    failed: false,
+                });
+                String::new()
+            }
+            ("BEGIN", Some(open)) => {
+                *batch = Some(open);
+                with_id(&req_id, format!("400 ERROR\r\n{line}\r\n"))
+            }
+            // A rule for `COMMIT` answers for the whole batch, as CasparCG does
+            // when it refuses one: the commands inside get no response.
+            ("COMMIT", Some(open)) if rule.is_some() => match rule.and_then(|reply| reply.text) {
+                Some(text) => with_id(&open.req_id, text),
+                None => String::new(),
+            },
+            ("COMMIT", Some(open)) => {
+                let mut out: String = open.held.concat();
+                if open.held.len() >= 2 {
+                    let status = if open.failed {
+                        "202 COMMIT PARTIAL"
+                    } else {
+                        "202 COMMIT OK"
+                    };
+                    out.push_str(&with_id(&open.req_id, format!("{status}\r\n")));
+                }
+                out
+            }
+            ("DISCARD", Some(_)) => String::new(),
+            _ => with_id(&req_id, format!("400 ERROR\r\n{line}\r\n")),
+        };
+        if !out.is_empty() {
+            write_chunked(writer, out.as_bytes(), chunk_size).await;
+        }
+        return;
+    }
+
     let (reply, chunk_size) = {
         let mut state = shared.state.lock().unwrap();
         state.received.push(command.clone());
@@ -311,10 +386,18 @@ async fn handle_line(line: &str, shared: &Arc<Shared>, writer: &Arc<tokio::sync:
     let Some(text) = reply.text else {
         return;
     };
+    // CasparCG refuses a command it cannot read at once, even inside a batch.
+    let refused = text.starts_with("400 ");
+    let failed = text.as_bytes().first().is_some_and(|code| *code >= b'4');
     let text = match &req_id {
         Some(id) => format!("RES {id} {text}"),
         None => text,
     };
+    if let Some(open) = batch.as_mut().filter(|_| !refused) {
+        open.held.push(text);
+        open.failed |= failed;
+        return;
+    }
     if reply.delay.is_zero() {
         write_chunked(writer, text.as_bytes(), chunk_size).await;
     } else {
@@ -351,6 +434,16 @@ fn default_reply(command: &str, original_line: &str, version: &str) -> Reply {
     match verb {
         "VERSION" => Reply::data("201 VERSION OK", version),
         "INFO" => match second {
+            Some("CONFIG") => Reply::data(
+                "201 INFO CONFIG OK",
+                "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<configuration>\n   <log-level>info</log-level>\n   <paths>\n      <media-path>media/</media-path>\n      <log-path>log/</log-path>\n      <data-path>data/</data-path>\n      <template-path>template/</template-path>\n   </paths>\n   <channels>\n      <channel>\n         <video-mode>720p2500</video-mode>\n         <consumers/>\n      </channel>\n      <channel>\n         <video-mode>720p2500</video-mode>\n         <consumers/>\n      </channel>\n   </channels>\n   <controllers>\n      <tcp>\n         <port>5250</port>\n         <protocol>AMCP</protocol>\n      </tcp>\n   </controllers>\n</configuration>\n",
+            ),
+            Some("PATHS") => Reply::data(
+                "201 INFO PATHS OK",
+                "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<paths>\n   <media-path>media/</media-path>\n   <log-path>log/</log-path>\n   <data-path>data/</data-path>\n   <template-path>template/</template-path>\n   <initial-path>/</initial-path>\n</paths>\n",
+            ),
+            // The `INFO` variants CasparCG 2.5 no longer has.
+            Some("TEMPLATE" | "SYSTEM" | "SERVER" | "QUEUES" | "THREADS") => Reply::data("400 ERROR", original_line),
             None => Reply::list("200 INFO OK", &["1 720p2500 PLAYING", "2 720p2500 PLAYING"]),
             Some(_) => Reply::data(
                 "201 INFO OK",
@@ -363,9 +456,49 @@ fn default_reply(command: &str, original_line: &str, version: &str) -> Reply {
             Some(sub @ ("SUBSCRIBE" | "UNSUBSCRIBE")) => Reply::status(&format!("202 OSC {sub} OK")),
             _ => Reply::data("400 ERROR", original_line),
         },
-        "PLAY" | "LOADBG" | "LOAD" | "PAUSE" | "RESUME" | "STOP" | "CLEAR" | "CALL" => {
-            Reply::status(&format!("202 {verb} OK"))
-        }
+        "CLEAR" if second == Some("ALL") => Reply::status("202 CLEAR ALL OK"),
+        "PLAY" | "LOADBG" | "LOAD" | "PAUSE" | "RESUME" | "STOP" | "CLEAR" | "CALL" | "CALLBG" | "SWAP" | "ADD"
+        | "REMOVE" | "PRINT" | "DIAG" | "KILL" | "RESTART" | "CHANNEL_GRID" => Reply::status(&format!("202 {verb} OK")),
+        "SET" => Reply::status("202 SET MODE OK"),
+        "LOG" => match words.next() {
+            Some(_) => Reply::status("202 LOG OK"),
+            None => Reply::data("201 LOG OK", "INFO"),
+        },
+        "LOCK" => match words.next() {
+            Some(action) => Reply::status(&format!("202 LOCK {action} OK")),
+            None => Reply::status("402 LOCK FAILED"),
+        },
+        // `MIXER <channel> <setting>` with no value is a query.
+        "MIXER" => match (words.next(), words.next()) {
+            (Some("COMMIT" | "CLEAR"), _) | (Some(_), Some(_)) => Reply::status("202 MIXER OK"),
+            (Some(_), None) => Reply::data("201 MIXER OK", "0"),
+            (None, _) => Reply::status("402 MIXER FAILED"),
+        },
+        "CG" => match words.next() {
+            Some("INVOKE") => Reply::data("201 CG OK", ""),
+            Some("ADD" | "PLAY" | "STOP" | "NEXT" | "REMOVE" | "CLEAR" | "UPDATE") => Reply::status("202 CG OK"),
+            _ => Reply::data("400 ERROR", original_line),
+        },
+        "DATA" => match second {
+            Some(action @ ("STORE" | "REMOVE")) => Reply::status(&format!("202 DATA {action} OK")),
+            Some("LIST") => Reply::list::<&str>("200 DATA LIST OK", &[]),
+            Some("RETRIEVE") => Reply::status("404 DATA RETRIEVE FAILED"),
+            _ => Reply::data("400 ERROR", original_line),
+        },
+        "TLS" | "FLS" => Reply::list::<&str>(&format!("200 {verb} OK"), &[]),
+        "THUMBNAIL" => match second {
+            Some("LIST") => Reply::list::<&str>("200 THUMBNAIL LIST OK", &[]),
+            Some(action @ ("GENERATE" | "GENERATE_ALL")) => Reply::status(&format!("202 THUMBNAIL {action} OK")),
+            Some("RETRIEVE") => Reply::status("404 THUMBNAIL RETRIEVE FAILED"),
+            _ => Reply::data("400 ERROR", original_line),
+        },
+        "GL" => match second {
+            Some("GC") => Reply::status("202 GL GC OK"),
+            Some("INFO") => Reply::data("201 GL INFO OK", "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<gl/>\n"),
+            _ => Reply::data("400 ERROR", original_line),
+        },
+        // CasparCG closes the connection without answering.
+        "BYE" => Reply::none(),
         _ => Reply::data("400 ERROR", original_line),
     }
 }

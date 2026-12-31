@@ -5,9 +5,13 @@
 
 use std::time::{Duration, Instant};
 
-use amcp_client::command::{Call, Cinf, ClipType, Cls, Custom, GetVersion, Info, InfoChannel, Loadbg, Play, Stop};
+use amcp_client::command::{
+    Bye, Call, CgAdd, CgInvoke, Cinf, ClipType, Cls, Custom, DataList, DataRetrieve, Fill, GetLogLevel, GetVersion,
+    Info, InfoChannel, InfoConfig, InfoPaths, InfoSystem, Loadbg, LogLevel, MixerCommit, MixerFill, MixerOpacity, Play,
+    Stop, Tls,
+};
 use amcp_client::mock::{MockServer, Reply};
-use amcp_client::{Client, ConnectionState, DisconnectReason, Error, Event, Options, Version};
+use amcp_client::{Batch, Client, ConnectionState, DisconnectReason, Error, Event, Options, Version};
 use tokio::sync::broadcast;
 
 const MS: Duration = Duration::from_millis(1);
@@ -685,4 +689,235 @@ async fn it_subscribes_to_osc_even_without_the_watchdog_or_a_version_answer() {
     });
     client.wait_connected(WAIT).await.unwrap();
     assert_eq!(server.received(), vec!["VERSION", "OSC SUBSCRIBE 6250"]);
+}
+
+// ---------------------------------------------------------------------------
+// Batches
+
+#[tokio::test]
+async fn a_batch_goes_out_between_begin_and_commit() {
+    let server = MockServer::start().await;
+    server.on("CALL", Reply::data("201 CALL OK", "50"));
+    let client = connected(&server).await;
+
+    let mut batch = Batch::new();
+    let play = batch.add(Play::new(1, 10).clip("AMB"));
+    let fade = batch.add(MixerOpacity::new(1, 20, 0.0).duration(25));
+    let call = batch.add(Call::new(1, 10, "SEEK").arg(50));
+    assert_eq!(batch.len(), 3);
+    assert_eq!(call.index(), 2);
+
+    let result = client.execute_batch(batch).await.unwrap();
+    assert_eq!(
+        commands(&server),
+        vec![
+            "BEGIN",
+            r#"PLAY 1-10 "AMB""#,
+            "MIXER 1-20 OPACITY 0 25",
+            "CALL 1-10 SEEK 50",
+            "COMMIT"
+        ]
+    );
+    result.ok().unwrap();
+    assert_eq!(result.len(), 3);
+    assert!(!result.is_partial());
+    assert_eq!(result.commit().map(|commit| commit.text.as_str()), Some("COMMIT OK"));
+    result.get(&play).unwrap();
+    result.get(&fade).unwrap();
+    assert_eq!(result.get(&call).unwrap(), Some("50".to_owned()));
+}
+
+#[tokio::test]
+async fn a_batch_reports_the_command_that_failed() {
+    let server = MockServer::start().await;
+    server.on("PLAY 1-10 \"MISSING\"", Reply::status("404 PLAY FAILED"));
+    let client = connected(&server).await;
+
+    let mut batch = Batch::new();
+    let good = batch.add(Play::new(1, 20).clip("AMB"));
+    let bad = batch.add(Play::new(1, 10).clip("MISSING"));
+    let result = client.execute_batch(batch).await.unwrap();
+
+    assert!(result.is_partial());
+    result.get(&good).unwrap();
+    match result.get(&bad) {
+        Err(Error::Command(error)) => {
+            assert!(error.is_not_found());
+            assert_eq!(error.command, r#"PLAY 1-10 "MISSING""#);
+        }
+        other => panic!("expected a 404 and got {other:?}"),
+    }
+    assert!(matches!(result.ok(), Err(Error::Command(_))));
+}
+
+#[tokio::test]
+async fn a_batch_does_not_wait_for_a_commit_that_will_not_come() {
+    let server = MockServer::start().await;
+    let client = connected(&server).await;
+
+    // CasparCG refuses the second command on arrival, so the batch is left
+    // with one command and `COMMIT` is not answered.
+    let mut batch = Batch::new();
+    batch.add(Play::new(1, 10).clip("AMB"));
+    batch.add(Custom::new("NOT_A_COMMAND"));
+    let started = Instant::now();
+    let result = client.execute_batch(batch).await.unwrap();
+
+    assert!(started.elapsed() < 200 * MS, "it waited for the COMMIT response");
+    assert!(result.commit().is_none());
+    assert!(matches!(result.response(0), Some(Ok(raw)) if raw.code == 202));
+    assert!(matches!(result.response(1), Some(Ok(raw)) if raw.code == 400));
+    assert!(result.ok().is_err());
+
+    // The late timeout of the unanswered `COMMIT` disturbs nothing.
+    tokio::time::sleep(400 * MS).await;
+    client.execute(Play::new(1, 10)).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_batch_of_one_command_goes_out_alone_and_an_empty_one_sends_nothing() {
+    let server = MockServer::start().await;
+    let client = connected(&server).await;
+
+    let result = client.execute_batch(Batch::new()).await.unwrap();
+    assert!(result.is_empty());
+    assert!(commands(&server).is_empty());
+
+    let mut batch = Batch::new();
+    let play = batch.add(Play::new(1, 10).clip("AMB"));
+    let result = client.execute_batch(batch).await.unwrap();
+    result.get(&play).unwrap();
+    assert!(result.commit().is_none());
+    assert_eq!(commands(&server), vec![r#"PLAY 1-10 "AMB""#]);
+}
+
+#[tokio::test]
+async fn a_batch_refused_whole_is_an_error() {
+    let server = MockServer::start().await;
+    server.on("COMMIT", Reply::status("504 QUEUE OVERFLOW"));
+    let client = connected(&server).await;
+
+    let mut batch = Batch::new();
+    batch.add(Play::new(1, 10).clip("A"));
+    batch.add(Play::new(1, 20).clip("B"));
+    match client.execute_batch(batch).await {
+        Err(Error::Command(error)) => assert!(error.is_queue_overflow()),
+        other => panic!("expected a 504 and got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn a_batch_is_not_sent_without_a_connection_or_with_a_bad_command() {
+    let server = MockServer::start().await;
+    let client = connected(&server).await;
+
+    let mut batch = Batch::new();
+    batch.add(Play::new(1, 10).clip("A"));
+    batch.add(Custom::new("PLAY 1-10 \r\nKILL"));
+    assert!(matches!(
+        client.execute_batch(batch).await,
+        Err(Error::InvalidCommand(_))
+    ));
+    assert!(commands(&server).is_empty());
+
+    client.disconnect();
+    wait_for("disconnected", || !client.is_connected()).await;
+    let mut batch = Batch::new();
+    batch.add(Play::new(1, 10).clip("A"));
+    batch.add(Play::new(1, 20).clip("B"));
+    assert_eq!(client.execute_batch(batch).await, Err(Error::NotConnected));
+}
+
+// ---------------------------------------------------------------------------
+// The rest of the commands, end to end
+
+#[tokio::test]
+async fn mixer_changes_and_queries() {
+    let server = MockServer::start().await;
+    server.on("MIXER 1-10 OPACITY", Reply::data("201 MIXER OK", "0.500000"));
+    server.on("MIXER 1-10 OPACITY 0.5", Reply::status("202 MIXER OK"));
+    server.on(
+        "MIXER 1-10 FILL",
+        Reply::data("201 MIXER OK", "0.000000 0.000000 1.000000 1.000000"),
+    );
+    let client = connected(&server).await;
+
+    client.execute(MixerOpacity::new(1, 10, 0.5)).await.unwrap();
+    assert_eq!(client.execute(MixerOpacity::get(1, 10)).await.unwrap(), 0.5);
+    assert_eq!(
+        client.execute(MixerFill::get(1, 10)).await.unwrap(),
+        Fill::new(0.0, 0.0, 1.0, 1.0)
+    );
+    client.execute(MixerCommit::new(1)).await.unwrap();
+    assert_eq!(
+        commands(&server),
+        vec![
+            "MIXER 1-10 OPACITY 0.5",
+            "MIXER 1-10 OPACITY",
+            "MIXER 1-10 FILL",
+            "MIXER 1 COMMIT"
+        ]
+    );
+}
+
+#[tokio::test]
+async fn templates_data_and_configuration() {
+    let server = MockServer::start().await;
+    server.on("CG 1-20 INVOKE", Reply::data("201 CG OK", "done"));
+    server.on("DATA RETRIEVE", Reply::data("201 DATA RETRIEVE OK", "{\"a\":1}"));
+    server.on("DATA LIST", Reply::list("200 DATA LIST OK", &["ONE", "SUB/TWO"]));
+    server.on("TLS", Reply::list("200 TLS OK", &["LOWER-THIRD", "SCOREBUG"]));
+    let client = connected(&server).await;
+
+    client
+        .execute(
+            CgAdd::new(1, 20, "lower-third")
+                .play_on_load(true)
+                .data(r#"{"name":"Ana"}"#),
+        )
+        .await
+        .unwrap();
+    assert_eq!(client.execute(CgInvoke::new(1, 20, "reset()")).await.unwrap(), "done");
+    assert_eq!(client.execute(DataRetrieve::new("x")).await.unwrap(), "{\"a\":1}");
+    assert_eq!(client.execute(DataList::new()).await.unwrap(), vec!["ONE", "SUB/TWO"]);
+    assert_eq!(
+        client.execute(Tls::new()).await.unwrap(),
+        vec!["LOWER-THIRD", "SCOREBUG"]
+    );
+    assert_eq!(client.execute(GetLogLevel).await.unwrap(), LogLevel::Info);
+
+    let config = client.execute(InfoConfig).await.unwrap();
+    assert_eq!(config.channels.len(), 2);
+    assert_eq!(config.controllers, vec![(5250, "AMCP".to_owned())]);
+    let paths = client.execute(InfoPaths).await.unwrap();
+    assert_eq!(paths.media.as_deref(), Some("media/"));
+
+    assert_eq!(
+        commands(&server)[0],
+        r#"CG 1-20 ADD 1 "lower-third" 1 "{\"name\":\"Ana\"}""#
+    );
+}
+
+#[tokio::test]
+async fn a_command_the_server_does_not_have_is_a_command_error() {
+    let server = MockServer::start().await;
+    let client = connected(&server).await;
+
+    // CasparCG 2.5 answers 400 to the commands only older versions have.
+    match client.execute(InfoSystem).await {
+        Err(Error::Command(error)) => assert_eq!(error.code(), 400),
+        other => panic!("expected a 400 and got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn bye_ends_with_the_connection_closed_and_the_client_comes_back() {
+    let server = MockServer::start().await;
+    let client = connected(&server).await;
+
+    let pending = client.send(Bye).await.unwrap();
+    server.disconnect_clients();
+    assert_eq!(pending.response().await.map(|r| r.data), Err(Error::Disconnected));
+    client.wait_connected(WAIT).await.unwrap();
+    wait_for("second connection", || server.total_connections() == 2).await;
 }

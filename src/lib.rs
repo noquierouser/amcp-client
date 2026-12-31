@@ -36,7 +36,9 @@ pub mod osc;
 pub mod protocol;
 mod types;
 
-pub use client::{Client, ConnectionState, DisconnectReason, Event, Options, Pending, Response};
+pub use client::{
+    Batch, BatchItem, BatchResult, Client, ConnectionState, DisconnectReason, Event, Options, Pending, Response,
+};
 pub use command::Command;
 pub use error::{CommandError, Error};
 pub use protocol::{RawResponse, ResponseKind};

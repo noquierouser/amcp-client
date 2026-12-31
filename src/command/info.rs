@@ -175,6 +175,12 @@ fn to_node(xml: roxmltree::Node<'_, '_>) -> Node {
     }
 }
 
+/// Reads any XML answer into a [`Node`].
+pub(crate) fn parse_xml(xml: &str) -> Result<Node, String> {
+    let document = roxmltree::Document::parse(xml.trim()).map_err(|e| format!("invalid XML: {e}"))?;
+    Ok(to_node(document.root_element()))
+}
+
 pub(crate) fn parse_channel_info(xml: &str) -> Result<ChannelInfo, String> {
     let document = roxmltree::Document::parse(xml.trim()).map_err(|e| format!("invalid XML: {e}"))?;
     let root = document.root_element();

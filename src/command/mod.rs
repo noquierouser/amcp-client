@@ -4,15 +4,39 @@
 //! text and how its response is parsed. Neither needs the network, so both
 //! are tested by comparing text.
 
+mod cg;
+mod data;
 mod info;
+mod mixer;
 mod playback;
+mod producer;
 mod query;
+mod system;
 
+pub use cg::{CgAdd, CgClear, CgInfo, CgInvoke, CgNext, CgPlay, CgRemove, CgStop, CgUpdate};
+pub use data::{
+    DataList, DataRemove, DataRetrieve, DataStore, ThumbnailGenerate, ThumbnailGenerateAll, ThumbnailInfo,
+    ThumbnailList, ThumbnailRetrieve,
+};
 pub use info::{ChannelInfo, LayerInfo, Node, ProducerInfo};
-pub use playback::{Call, Clear, ClipOptions, Load, Loadbg, Pause, Play, Resume, Stop};
+pub use mixer::{
+    Anchor, BlendMode, ChannelGrid, Chroma, ClipRect, Crop, Fill, Levels, MixerAnchor, MixerBlend, MixerBrightness,
+    MixerChroma, MixerClear, MixerClip, MixerCommit, MixerContrast, MixerCrop, MixerFill, MixerGet, MixerGrid,
+    MixerInvert, MixerKeyer, MixerLevels, MixerMastervolume, MixerMipmap, MixerOpacity, MixerPerspective,
+    MixerRotation, MixerSaturation, MixerStraightAlphaOutput, MixerTween, MixerValue, MixerVolume, Perspective,
+};
+pub use playback::{Call, Callbg, Clear, ClearAll, ClipOptions, Load, Loadbg, Pause, Play, Resume, Stop};
+pub use producer::{
+    LoadbgDecklink, LoadbgHtml, LoadbgRoute, PlayDecklink, PlayHtml, PlayRoute, ProducerOptions, RouteMode,
+};
 pub use query::{
     Cinf, ClipDateTime, ClipInfo, ClipType, Cls, Custom, GetVersion, Info, InfoChannel, InfoEntry, InfoLayer,
     OscSubscribe, OscUnsubscribe,
+};
+pub use system::{
+    Add, Bye, ChannelConfig, ConfigInfo, ConsumerConfig, Diag, Fls, GetLogLevel, GlGc, GlInfo, InfoConfig, InfoDelay,
+    InfoPaths, InfoQueues, InfoServer, InfoSystem, InfoTemplate, InfoThreads, Kill, Lock, LockAction, LogCategory,
+    LogCategoryKind, LogLevel, PathsInfo, Print, Remove, Restart, Set, SetLogLevel, Swap, Tls, VideoModeConfig,
 };
 
 use crate::protocol::RawResponse;

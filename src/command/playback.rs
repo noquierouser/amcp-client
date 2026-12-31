@@ -96,7 +96,7 @@ impl ClipOptions {
     }
 }
 
-fn transition_text(transition: &Transition) -> String {
+pub(super) fn transition_text(transition: &Transition) -> String {
     match transition {
         Transition::Basic {
             kind,
@@ -134,7 +134,7 @@ fn transition_text(transition: &Transition) -> String {
     }
 }
 
-fn no_data(_: &RawResponse) -> Result<(), String> {
+pub(super) fn no_data(_: &RawResponse) -> Result<(), String> {
     Ok(())
 }
 
@@ -456,6 +456,69 @@ impl Command for Call {
     }
 }
 
+/// `CALLBG`: like [`Call`], for the clip loaded in the background.
+///
+/// Exists in CasparCG 2.5 and not in `casparcg-connection`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Callbg {
+    pub channel: u16,
+    pub layer: u16,
+    pub function: String,
+    pub args: Vec<String>,
+}
+
+impl Callbg {
+    pub fn new(channel: u16, layer: u16, function: impl Into<String>) -> Self {
+        Callbg {
+            channel,
+            layer,
+            function: function.into(),
+            args: Vec::new(),
+        }
+    }
+
+    pub fn arg(mut self, value: impl ToString) -> Self {
+        self.args.push(value.to_string());
+        self
+    }
+}
+
+impl Command for Callbg {
+    type Output = Option<String>;
+
+    fn to_amcp(&self, _version: Version) -> String {
+        let mut line = Line::new("CALLBG");
+        line.push(channel_layer(self.channel, self.layer));
+        line.push(token(&self.function));
+        for arg in &self.args {
+            line.push(token(arg));
+        }
+        line.finish()
+    }
+
+    fn parse_response(&self, response: &RawResponse) -> Result<Option<String>, String> {
+        Ok(response.data.first().cloned())
+    }
+}
+
+/// `CLEAR ALL`: empties every layer of every channel.
+///
+/// Exists in CasparCG 2.5 and not in `casparcg-connection`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ClearAll;
+
+impl Command for ClearAll {
+    type Output = ();
+
+    fn to_amcp(&self, _version: Version) -> String {
+        "CLEAR ALL".to_owned()
+    }
+
+    fn parse_response(&self, response: &RawResponse) -> Result<(), String> {
+        no_data(response)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -662,5 +725,11 @@ mod tests {
         let cmd = Call::new(1, 10, "SEEK").arg(50);
         assert_eq!(cmd.parse_response(&with), Ok(Some("50".into())));
         assert_eq!(cmd.parse_response(&without), Ok(None));
+    }
+
+    #[test]
+    fn callbg_and_clear_all() {
+        assert_eq!(Callbg::new(1, 10, "SEEK").arg(50).to_amcp(V), "CALLBG 1-10 SEEK 50");
+        assert_eq!(ClearAll.to_amcp(V), "CLEAR ALL");
     }
 }
