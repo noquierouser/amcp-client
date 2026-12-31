@@ -11,9 +11,12 @@ Xvfb :99 -screen 0 1920x1080x24 -nolisten tcp >/casparcg/log/xvfb.log 2>&1 &
 # CLS and CINF for CasparCG on port 8000.
 (cd /casparcg && exec casparcg-scanner >>/casparcg/log/scanner.log 2>&1) &
 
+# The package names the program after its version: casparcg-server-2.5, casparcg-server-2.4.
+SERVER=$(command -v casparcg-server-2.5 casparcg-server-2.4 | head -n 1)
+
 sleep 1
 while true; do
-  casparcg-server-2.5 /casparcg/casparcg.config
+  "$SERVER" /casparcg/casparcg.config
   echo "$(date -Is) casparcg exited with code $?" >>/casparcg/log/restarts.log
   sleep 2
 done

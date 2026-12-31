@@ -923,3 +923,67 @@ async fn bye_ends_with_the_connection_closed_and_the_client_comes_back() {
     client.wait_connected(WAIT).await.unwrap();
     wait_for("second connection", || server.total_connections() == 2).await;
 }
+
+#[tokio::test]
+async fn a_server_without_ping_is_used_without_the_watchdog() {
+    // CasparCG 2.1 has no `PING`.
+    let server = MockServer::start().await;
+    server.set_knows_ping(false);
+    server.set_version("2.1.0.f207a33 STABLE");
+    let client = Client::new(Options {
+        auto_connect: false,
+        ping_interval: Some(Duration::from_millis(60)),
+        ..options(server.port())
+    });
+    let mut events = client.events();
+    client.connect();
+    client.wait_connected(Duration::from_secs(2)).await.unwrap();
+    next_event(
+        &mut events,
+        "the warning about PING",
+        |event| matches!(event, Event::Warning(text) if text.contains("PING")),
+    )
+    .await;
+    assert_eq!(client.server_version().unwrap().version, Version::V21);
+
+    // Several watchdog periods later the connection is still up, and no more `PING` went out.
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert!(client.is_connected());
+    assert_eq!(server.total_connections(), 1);
+    assert_eq!(
+        commands(&server).iter().filter(|line| line.starts_with("PING")).count(),
+        1
+    );
+    client.execute(Play::new(1, 10).clip("AMB")).await.unwrap();
+
+    // Asking for a ping by hand says the server does not have it.
+    match client.ping().await {
+        Err(Error::Command(error)) => assert_eq!(error.code(), 400),
+        other => panic!("expected a 400 and got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn a_batch_to_a_server_older_than_2_4_goes_as_plain_commands() {
+    let server = MockServer::start().await;
+    server.set_version("2.3.3 N/A Stable");
+    server.on("PLAY 1-11", Reply::status("404 PLAY FAILED"));
+    let client = connected(&server).await;
+    server.clear_received();
+
+    let mut batch = Batch::new();
+    let first = batch.add(Play::new(1, 10).clip("AMB"));
+    let missing = batch.add(Play::new(1, 11).clip("NOPE"));
+    let last = batch.add(MixerOpacity::new(1, 10, 0.5));
+    let result = client.execute_batch(batch).await.unwrap();
+
+    assert!(result.commit().is_none());
+    result.get(&first).unwrap();
+    result.get(&last).unwrap();
+    assert!(matches!(result.get(&missing), Err(Error::Command(error)) if error.code() == 404));
+    assert!(result.ok().is_err());
+    assert_eq!(
+        commands(&server),
+        vec![r#"PLAY 1-10 "AMB""#, r#"PLAY 1-11 "NOPE""#, "MIXER 1-10 OPACITY 0.5"]
+    );
+}

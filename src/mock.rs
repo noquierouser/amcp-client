@@ -82,6 +82,7 @@ struct State {
     rules: Vec<(String, Reply)>,
     received: Vec<String>,
     answer_ping: bool,
+    knows_ping: bool,
     chunk_size: usize,
     version: String,
     connections: usize,
@@ -117,6 +118,7 @@ impl MockServer {
                 rules: Vec::new(),
                 received: Vec::new(),
                 answer_ping: true,
+                knows_ping: true,
                 chunk_size: 0,
                 version: "2.5.1 N/A Stable".to_owned(),
                 connections: 0,
@@ -154,6 +156,12 @@ impl MockServer {
 
     pub fn clear_received(&self) {
         self.shared.state.lock().unwrap().received.clear();
+    }
+
+    /// Whether the server has `PING` at all. CasparCG 2.1 does not, and answers
+    /// `400 ERROR` to it like to any other command it does not know.
+    pub fn set_knows_ping(&self, knows: bool) {
+        self.shared.state.lock().unwrap().knows_ping = knows;
     }
 
     /// With `false`, it stops answering `PING`, like a hung server.
@@ -283,7 +291,7 @@ async fn handle_line(
 
     let mut words = line.split_whitespace();
     let first = words.next().unwrap_or_default();
-    if first.eq_ignore_ascii_case("PING") {
+    if first.eq_ignore_ascii_case("PING") && shared.state.lock().unwrap().knows_ping {
         if shared.state.lock().unwrap().answer_ping {
             let rest: Vec<&str> = words.collect();
             let text = if rest.is_empty() {

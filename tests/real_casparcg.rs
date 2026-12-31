@@ -102,9 +102,11 @@ async fn connects_and_recognises_the_version() {
     let info = client.server_version().unwrap();
     assert!(info.detected, "version not recognised: {}", info.full_version);
     assert_eq!(info.version, Version::V23);
+    // AMCP_TEST_VERSION says which server the tests were pointed at: `2.4.` for a 2.4 one.
+    let expected = std::env::var("AMCP_TEST_VERSION").unwrap_or_else(|_| "2.5.".to_owned());
     assert!(
-        info.full_version.starts_with("2.5."),
-        "these tests are for 2.5 and it answered {}",
+        info.full_version.starts_with(&expected),
+        "expected a {expected} server and it answered {}",
         info.full_version
     );
     assert_eq!(client.execute(GetVersion).await.unwrap(), info);

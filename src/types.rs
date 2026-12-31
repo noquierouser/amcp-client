@@ -59,6 +59,23 @@ pub struct VersionInfo {
     pub detected: bool,
 }
 
+impl VersionInfo {
+    /// The major and minor numbers the server reported, such as `(2, 4)`.
+    /// `None` if it did not answer `VERSION` with something that starts with them.
+    pub fn number(&self) -> Option<(u32, u32)> {
+        let mut parts = self.full_version.trim().split('.');
+        let major = parts.next()?.trim().parse().ok()?;
+        let minor = leading_number(parts.next()?)?;
+        Some((major, minor))
+    }
+
+    /// Whether the server groups commands with `BEGIN` and `COMMIT`. CasparCG
+    /// has them since 2.4. A server of unknown version is taken to have them.
+    pub fn has_batches(&self) -> bool {
+        self.number().is_none_or(|number| number >= (2, 4))
+    }
+}
+
 macro_rules! amcp_enum {
     ($(#[$meta:meta])* $name:ident { $($(#[$vmeta:meta])* $variant:ident => $text:literal,)+ }) => {
         $(#[$meta])*
@@ -264,6 +281,20 @@ mod tests {
     #[test]
     fn families_are_ordered() {
         assert!(Version::V21 < Version::V22 && Version::V22 < Version::V23);
+
+        let info = |text: &str| VersionInfo {
+            version: Version::detect(text).unwrap_or(Version::DEFAULT),
+            full_version: text.to_owned(),
+            detected: true,
+        };
+        assert_eq!(info("2.4.3 N/A Stable").number(), Some((2, 4)));
+        assert_eq!(info("2.1.0.f207a33 STABLE").number(), Some((2, 1)));
+        assert_eq!(info("").number(), None);
+        assert!(info("2.5.1 N/A Stable").has_batches());
+        assert!(info("2.4.0 N/A Stable").has_batches());
+        assert!(!info("2.3.3 N/A Stable").has_batches());
+        assert!(!info("2.1.0.f207a33 STABLE").has_batches());
+        assert!(info("").has_batches());
     }
 
     #[test]

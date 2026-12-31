@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Test CasparCG Server 2.5.1 for amcp-client, in a podman container.
+# Test CasparCG Server for amcp-client, in a podman container. 2.5.1 unless told otherwise.
 #   tools/casparcg-test/casparcg-test.sh build    builds the image (once; downloads CasparCG)
 #   tools/casparcg-test/casparcg-test.sh start    starts it (AMCP on 127.0.0.1:5251)
 #   tools/casparcg-test/casparcg-test.sh stop | restart | status | logs
@@ -8,12 +8,22 @@
 # machine only. It has two 720p25 channels with no consumers, three test media files
 # generated with ffmpeg and one HTML template.
 #
-# The image carries CasparCG Server 2.5.1 and media scanner 1.4.0 on Ubuntu 24.04,
+# The image carries CasparCG Server and media scanner 1.4.0 on Ubuntu 24.04,
 # downloaded from the official CasparCG releases on GitHub. See the Containerfile.
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
-IMAGE=${CASPARCG_TEST_IMAGE:-localhost/amcp-client-casparcg:2.5.1}
+# CASPARCG_TEST_VERSION picks the server version: 2.5.1 (default) or 2.4.3.
+VERSION=${CASPARCG_TEST_VERSION:-2.5.1}
+IMAGE=${CASPARCG_TEST_IMAGE:-localhost/amcp-client-casparcg:$VERSION}
+case "$VERSION" in
+  2.5.1) BUILD_ARGS=() ;;
+  2.4.3) BUILD_ARGS=(
+      --build-arg SERVER_URL=https://github.com/CasparCG/server/releases/download/v2.4.3-stable
+      --build-arg SERVER_DEB=casparcg-server-2.4_2.4.3.stable-noble1_amd64.deb
+      --build-arg CEF_DEB=casparcg-cef-117_117.2.5.gda4c36a+2-noble1.2_amd64.deb) ;;
+  *) echo "No recipe for CasparCG $VERSION. Known: 2.5.1, 2.4.3." >&2; exit 2 ;;
+esac
 # Set CASPARCG_TEST_NAME and AMCP_TEST_PORT to run a second, separate server, for example
 # when another project is using this one for its own tests.
 NAME=${CASPARCG_TEST_NAME:-amcp-client-test}
@@ -35,7 +45,7 @@ make_media() {
 
 case "${1:-}" in
   build)
-    podman build -t "$IMAGE" -f "$HERE/Containerfile" "$HERE" ;;
+    podman build "${BUILD_ARGS[@]}" -t "$IMAGE" -f "$HERE/Containerfile" "$HERE" ;;
   start)
     podman image exists "$IMAGE" || { echo "Image $IMAGE is missing. Build it with: $0 build" >&2; exit 1; }
     make_media

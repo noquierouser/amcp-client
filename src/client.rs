@@ -490,9 +490,13 @@ impl Client {
     ///
     /// A batch of one command is sent as a plain command, and an empty one
     /// sends nothing: CasparCG answers neither with a `COMMIT`.
+    ///
+    /// CasparCG has batches since 2.4. To an older server the commands are sent
+    /// one after the other, in order, and each one takes effect on its own:
+    /// [`BatchResult::commit`] is `None` and the result still says which failed.
     pub async fn execute_batch(&self, batch: Batch) -> Result<BatchResult, Error> {
-        let version = match &*self.state.borrow() {
-            ConnectionState::Connected(info) => info.version,
+        let (version, has_batches) = match &*self.state.borrow() {
+            ConnectionState::Connected(info) => (info.version, info.has_batches()),
             _ => return Err(Error::NotConnected),
         };
         let lines: Vec<String> = batch.items.iter().map(|item| item(version)).collect();
@@ -527,6 +531,37 @@ impl Client {
             return Ok(BatchResult {
                 lines,
                 responses: vec![response],
+                commit: None,
+            });
+        }
+
+        if !has_batches {
+            // Before 2.4 CasparCG has no `BEGIN` and `COMMIT`: the commands go one
+            // after the other, in order, and each one takes effect on its own.
+            let mut waiting = Vec::with_capacity(lines.len());
+            for line in &lines {
+                let (sent_tx, sent_rx) = oneshot::channel();
+                let (reply_tx, reply_rx) = oneshot::channel();
+                self.tx
+                    .send(Msg::Request {
+                        line: line.clone(),
+                        sent: sent_tx,
+                        reply: reply_tx,
+                    })
+                    .map_err(|_| Error::Closed)?;
+                waiting.push((sent_rx, reply_rx));
+            }
+            let mut responses = Vec::with_capacity(waiting.len());
+            for (sent, reply) in waiting {
+                responses.push(match sent.await {
+                    Ok(Ok(())) => reply.await.unwrap_or(Err(Error::Disconnected)),
+                    Ok(Err(error)) => Err(error),
+                    Err(_) => Err(Error::Closed),
+                });
+            }
+            return Ok(BatchResult {
+                lines,
+                responses,
                 commit: None,
             });
         }
@@ -919,6 +954,37 @@ impl Actor {
                                     }
                                 }
                                 Incoming::Response(response) => {
+                                    // CasparCG 2.1 has no `PING`: it answers `400 ERROR` with the line it
+                                    // did not understand. There the watchdog is left off for the session.
+                                    if response.req_id.is_none() && response.code == 400 {
+                                        let echoed = response.data.first().map(|line| line.trim()).unwrap_or_default();
+                                        let token = echoed
+                                            .strip_prefix("PING")
+                                            .filter(|rest| rest.is_empty() || rest.starts_with(' '))
+                                            .map(str::trim);
+                                        if let Some(token) = token {
+                                            unanswered_ping = None;
+                                            ping_timer = None;
+                                            if let Some(ping) = pings.remove(token) {
+                                                let _ = ping.reply.send(Err(Error::Command(CommandError {
+                                                    command: echoed.to_owned(),
+                                                    response: response.clone(),
+                                                })));
+                                            }
+                                            if matches!(stage, Stage::AwaitingPong) {
+                                                self.emit(Event::Warning(
+                                                    "CasparCG does not know PING: the connection is not watched".to_owned(),
+                                                ));
+                                                let id = self.new_id();
+                                                if let Err(error) = self.write(&mut writer, format!("REQ {id} VERSION\r\n")).await {
+                                                    break 'session (SessionEnd::Lost, DisconnectReason::Io(error));
+                                                }
+                                                stage = Stage::AwaitingVersion { id };
+                                                handshake_deadline = Some(Instant::now() + request_timeout);
+                                            }
+                                            continue;
+                                        }
+                                    }
                                     if let Stage::AwaitingVersion { id } = &stage {
                                         if response.req_id.as_deref() == Some(id.as_str()) {
                                             let version = if response.code < 400 {
