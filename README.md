@@ -20,6 +20,10 @@ client.execute(Play::new(1, 10).clip("AMB")).await?;
 client.execute(Loadbg::new(1, 10, "NEXT").auto(true)).await?;
 ```
 
+```bash
+cargo add amcp-client
+```
+
 It runs on [tokio](https://tokio.rs). The only other dependency is `roxmltree`,
 for the XML that `INFO` returns.
 
